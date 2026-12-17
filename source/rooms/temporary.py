@@ -18,7 +18,7 @@ DELETE_DELAY = 15 * 60
 OWNER_PERMISSIONS = ROOM_PERMISSIONS
 
 
-class VoiceChannels(commands.Cog):
+class TemporaryRooms(commands.Cog):
     """Create temporary rooms on voice joins and reconcile missed departures periodically."""
 
     def __init__(self, bot, db):

@@ -25,9 +25,9 @@ class RoomCommands(commands.Cog):
 
     @room.command(name="private", aliases=["semi"])
     @commands.guild_only()
-    async def semi(self, ctx, *, name: str):
+    async def private(self, ctx, *, name: str):
         """Create an owner-only room: g!room private Room name. One per person."""
-        service = self.bot.get_cog("SemiRooms")
+        service = self.bot.get_cog("PrivateRooms")
         channel = await service.create_room(ctx.author, getattr(ctx.channel, "category", None), name)
         await ctx.reply(
             f"Your room is ready: {channel.mention}. "

@@ -4,6 +4,7 @@ import discord
 from discord.ext import commands
 
 from rooms.permissions import can_manage_room
+from settings import PRIVATE_ROOM_MODE
 
 
 async def check_responder(bot, guild, room_id, interaction):
@@ -28,7 +29,7 @@ async def check_responder(bot, guild, room_id, interaction):
 async def validate_visit(bot, member, room_id: int, *, expected_lobby: int | None = None):
     guild = member.guild
     rows = await bot.db.lobbies.list(guild.id)
-    private_lobbies = [row for row in rows if row["settings_json"]["RoomMode"] == "semi"]
+    private_lobbies = [row for row in rows if row["settings_json"]["RoomMode"] == PRIVATE_ROOM_MODE]
     lobby_ids = {row["settings_json"].get("RingLobbyID") for row in private_lobbies}
     lobby_ids.discard(None)
     voice = member.voice

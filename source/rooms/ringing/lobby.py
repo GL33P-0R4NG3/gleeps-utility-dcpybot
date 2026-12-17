@@ -83,7 +83,7 @@ class WaitingLobby:
     async def usage_message(self, lobbychannel):
         """Reuse the recorded guide, preserving its wording; recreate it if deleted."""
         guild = lobbychannel.guild
-        async with self.bot.get_cog("SemiRooms").lock(("ring-help", guild.id, lobbychannel.id)):
+        async with self.bot.get_cog("PrivateRooms").lock(("ring-help", guild.id, lobbychannel.id)):
             rows = [
                 row
                 for row in await self.bot.db.lobbies.list(guild.id)

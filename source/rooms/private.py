@@ -12,12 +12,13 @@ from rooms.creation_lobby import apply_lobby_gate, gate_role_id, may_create_room
 from rooms.help import RoomHelpView, welcome_embed
 from rooms.permissions import room_is_occupied, visibility_overwrites
 from rooms.temporary import CHECK_INTERVAL, OWNER_PERMISSIONS
+from settings import PRIVATE_ROOM_MODE
 
 log = logging.getLogger(__name__)
 HIDE_DELAY = 5 * 60
 
 
-class SemiRooms(commands.Cog):
+class PrivateRooms(commands.Cog):
     """Keep private rooms and their settings across visits. Hidden rooms can reopen on a voice join."""
 
     def __init__(self, bot, db):
@@ -46,7 +47,7 @@ class SemiRooms(commands.Cog):
             configured = [
                 row
                 for row in await self.db.lobbies.list(guild.id)
-                if row["settings_json"]["RoomMode"] == "semi"
+                if row["settings_json"]["RoomMode"] == PRIVATE_ROOM_MODE
             ]
             if source_lobby is not None:
                 selected = next((row for row in configured if row["lobby_id"] == source_lobby.id), None)
@@ -160,7 +161,9 @@ class SemiRooms(commands.Cog):
                 except Exception:
                     log.exception("Lobby gate enforcement failed lobby_id=%s", lobby["lobby_id"])
             settings_by_lobby = {row["lobby_id"]: row["settings_json"] for row in configured}
-            lobbies = {row["lobby_id"] for row in configured if row["settings_json"]["RoomMode"] == "semi"}
+            lobbies = {
+                row["lobby_id"] for row in configured if row["settings_json"]["RoomMode"] == PRIVATE_ROOM_MODE
+            }
             owners = {row["owner_id"] for row in await self.db.private_rooms.list(guild.id)}
             records = {
                 (row["lobby_id"], row["user_id"]): row for row in await self.db.lobbies.list_locks(guild.id)
@@ -284,7 +287,7 @@ class SemiRooms(commands.Cog):
         if after.channel is not None and not member.bot:
             try:
                 lobby = await self.db.lobbies.get(member.guild.id, after.channel.id)
-                if lobby and lobby["settings_json"].get("RoomMode") == "semi":
+                if lobby and lobby["settings_json"].get("RoomMode") == PRIVATE_ROOM_MODE:
                     if not may_create_room(member, lobby["settings_json"]):
                         return
                     await self.create_room(

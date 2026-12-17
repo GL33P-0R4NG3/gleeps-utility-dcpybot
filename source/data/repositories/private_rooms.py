@@ -7,7 +7,7 @@ import aiosqlite
 from data.repositories import Repository
 
 
-class PrivateRooms(Repository):
+class PrivateRoomRepository(Repository):
     async def save(
         self,
         guild_id: int,

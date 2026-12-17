@@ -19,6 +19,13 @@ class HybridCommandTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.bot.close)
         await self.bot.setup_hook()
 
+    async def test_room_cogs_and_legacy_private_alias_are_registered(self):
+        for name in ("PrivateRooms", "TemporaryRooms", "RoomRinging"):
+            self.assertIsNotNone(self.bot.get_cog(name))
+        private = self.bot.get_command("room private")
+        self.assertIsNotNone(private)
+        self.assertIs(self.bot.get_command("room semi"), private)
+
     async def test_tree_contains_every_custom_command(self):
         payloads = {cmd.name: cmd.to_dict(self.bot.tree) for cmd in self.bot.tree.get_commands()}
         self.assertEqual(

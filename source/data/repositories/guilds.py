@@ -9,7 +9,7 @@ from data.repositories import Repository
 from settings import normalize_settings
 
 
-class Guilds(Repository):
+class GuildRepository(Repository):
     async def get_settings(self, guild_id: int) -> dict[str, Any]:
         """Return the JSON dict stored in guilds.settings_json. Creates row if missing."""
         async with self.connect() as db:

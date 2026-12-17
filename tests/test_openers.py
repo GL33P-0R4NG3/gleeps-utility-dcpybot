@@ -11,7 +11,7 @@ import discord
 from data.database import Database
 from rooms.commands.room import RoomCommands
 from rooms.help import RoomHelpView
-from rooms.private import SemiRooms
+from rooms.private import PrivateRooms
 from test_room_features import discord_error, permission_fixture
 
 
@@ -36,7 +36,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.channel.edit = AsyncMock(side_effect=edit)
         self.bot = Mock(db=self.db)
         self.bot.get_guild.return_value = self.channel.guild
-        self.service = SemiRooms(self.bot, self.db)
+        self.service = PrivateRooms(self.bot, self.db)
         self.bot.get_cog.return_value = self.service
         self.cog = RoomCommands(self.bot)
         self.ctx = Mock(author=self.owner, guild=self.channel.guild, reply=AsyncMock())
@@ -54,7 +54,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(flags.manage_channels)
         self.assertIsNone(flags.manage_permissions)
         self.assertEqual(await self.db.private_rooms.list_openers(1, 20), {self.guest.id})
-        restarted = SemiRooms(self.bot, Database(self.db.path))
+        restarted = PrivateRooms(self.bot, Database(self.db.path))
         await restarted.set_visibility(self.channel, self.owner.id, hidden=True)
         self.assertTrue(self.channel.overwrites[self.guest].view_channel)
         self.assertEqual(set(self.channel.overwrites), original)
@@ -166,7 +166,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
     async def test_role_opener_reveals_existing_member_overwrite_after_restart(self):
         role = self.guest.roles[1]
         await self.change([role], opener=True, enabled=True)
-        restarted = SemiRooms(self.bot, Database(self.db.path))
+        restarted = PrivateRooms(self.bot, Database(self.db.path))
         await restarted.set_visibility(self.channel, self.owner.id, hidden=True)
         self.assertTrue(self.channel.overwrites[role].view_channel)
         self.assertTrue(self.channel.overwrites[self.guest].view_channel)

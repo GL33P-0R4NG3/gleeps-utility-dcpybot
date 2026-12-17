@@ -19,9 +19,9 @@ async def initialize_schema(path: str) -> None:
             if any(row[2] == "lobbies" and row[3] == "lobby_id" and row[1] == 0 for row in keys):
                 legacy = True
         async with db.execute("PRAGMA table_info(semi_rooms)") as cur:
-            semi_columns = await cur.fetchall()
-        migrate_semi = any(row[1] == "role_id" and row[3] for row in semi_columns)
-        if legacy or migrate_semi:
+            private_room_columns = await cur.fetchall()
+        migrate_private_rooms = any(row[1] == "role_id" and row[3] for row in private_room_columns)
+        if legacy or migrate_private_rooms:
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
             backup = Path(f"{path}.backup-{stamp}.db")
             async with aiosqlite.connect(backup) as target:
@@ -33,7 +33,7 @@ async def initialize_schema(path: str) -> None:
             if legacy:
                 for table in ("users", "voice_channels"):
                     await db.execute(f"ALTER TABLE {table} RENAME TO {table}_legacy")
-            if migrate_semi:
+            if migrate_private_rooms:
                 await db.execute("ALTER TABLE semi_rooms RENAME TO semi_rooms_legacy")
             schema = """
             CREATE TABLE IF NOT EXISTS guilds (
@@ -113,7 +113,7 @@ async def initialize_schema(path: str) -> None:
                 for table in ("users", "voice_channels"):
                     await db.execute(f"INSERT INTO {table} SELECT * FROM {table}_legacy")
                     await db.execute(f"DROP TABLE {table}_legacy")
-            if migrate_semi:
+            if migrate_private_rooms:
                 await db.execute("INSERT INTO semi_rooms SELECT * FROM semi_rooms_legacy")
                 await db.execute("DROP TABLE semi_rooms_legacy")
             async with db.execute("PRAGMA foreign_key_check") as cur:

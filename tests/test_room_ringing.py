@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from discord.ext import commands
 
 from data.database import Database
 from rooms.commands.lobby import set_lobby
-from rooms.private import SemiRooms
+from rooms.private import PrivateRooms
 from rooms.ringing.lobby import LOBBY_PERMISSIONS
 from rooms.ringing.request import RingRequest
 from rooms.ringing.service import RoomRinging
@@ -79,8 +80,8 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.guest.voice = Mock(channel=self.lobby)
         self.bot = Mock(db=self.db)
         self.bot.get_guild.return_value = self.guild
-        self.semi = SemiRooms(self.bot, self.db)
-        self.bot.get_cog.return_value = self.semi
+        self.private_rooms = PrivateRooms(self.bot, self.db)
+        self.bot.get_cog.return_value = self.private_rooms
         self.service = RoomRinging(self.bot)
         self.ctx = Mock(
             guild=self.guild,
@@ -172,6 +173,18 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(commands.BadArgument, "already have access"):
             await validate_visit(self.bot, self.guest, 20)
 
+    async def test_simultaneous_allow_clicks_share_one_request(self):
+        request = await self.request()
+        view = self.room.send.await_args.kwargs["view"]
+        await asyncio.gather(
+            view.allow.callback(self.interaction(self.manager)),
+            view.allow.callback(self.interaction(self.owner)),
+        )
+        self.guest.move_to.assert_awaited_once()
+        self.assertTrue(request.done)
+        self.assertTrue(view.is_finished())
+        self.assertFalse(self.service.pending)
+
     async def test_accept_only_once_and_no_permission_grant(self):
         request = await self.request()
         before = {target: flags.pair() for target, flags in self.room.overwrites.items()}
@@ -242,8 +255,8 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
 
     async def configure_lobby(self, waiting=None):
         self.ctx.bot = self.bot
-        self.bot.get_cog.side_effect = {"SemiRooms": self.semi, "RoomRinging": self.service}.get
-        self.semi.sync_lobby_locks = AsyncMock()
+        self.bot.get_cog.side_effect = {"PrivateRooms": self.private_rooms, "RoomRinging": self.service}.get
+        self.private_rooms.sync_lobby_locks = AsyncMock()
         self.creation.overwrites = {}
         self.creation.edit = AsyncMock()
         self.guild.get_role.return_value = self.role

@@ -1,12 +1,15 @@
 """Validated defaults shared by commands, persistence and voice handling."""
 
+# Keep the original value for existing SQLite settings and registered slash-command choices.
+PRIVATE_ROOM_MODE = "semi"
+
 
 def normalize_settings(value: dict) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Settings must be a JSON object")
     result = dict(value)
     result.setdefault("RoomMode", "temporary")
-    if result["RoomMode"] not in ("temporary", "semi"):
+    if result["RoomMode"] not in ("temporary", PRIVATE_ROOM_MODE):
         raise ValueError("RoomMode must be temporary or semi")
     limit = result.get("MaxVoiceChannels", 1)
     if isinstance(limit, str) and limit.isdecimal():

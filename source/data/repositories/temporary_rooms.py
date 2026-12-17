@@ -11,7 +11,7 @@ import aiosqlite
 from data.repositories import Repository
 
 
-class TemporaryRooms(Repository):
+class TemporaryRoomRepository(Repository):
     async def get_user_settings(self, guild_id: int, lobby_id: int, user_id: int) -> None | dict[str, Any]:
         """Fetch settings_json for a (guild_id, lobby_id, user_id) key. Returns None if missing."""
         async with self.connect() as db:

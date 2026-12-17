@@ -7,6 +7,7 @@ import discord
 from discord.ext import commands
 
 from rooms.creation_lobby import apply_lobby_gate, gate_role_id
+from settings import PRIVATE_ROOM_MODE
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ class AccessRoleConverter(commands.RoleConverter, discord.app_commands.Transform
 @discord.app_commands.choices(
     mode=[
         discord.app_commands.Choice(name="Temporary", value="temp"),
-        discord.app_commands.Choice(name="Private", value="semi"),
+        discord.app_commands.Choice(name="Private", value=PRIVATE_ROOM_MODE),
     ]
 )
 @discord.app_commands.describe(
@@ -50,22 +51,25 @@ async def set_lobby(
     lobbychannel: discord.VoiceChannel = None,
 ):
     """Configure a creation lobby, with an optional private-room doorbell lobby."""
-    mode = {"temp": "temporary", "temporary": "temporary", "semi": "semi", "private": "semi"}.get(
-        mode.lower()
-    )
+    mode = {
+        "temp": "temporary",
+        "temporary": "temporary",
+        "semi": PRIVATE_ROOM_MODE,
+        "private": PRIVATE_ROOM_MODE,
+    }.get(mode.lower())
     if mode is None:
         raise commands.BadArgument("Choose temp or private as the lobby type.")
-    if lobbychannel is not None and mode != "semi":
+    if lobbychannel is not None and mode != PRIVATE_ROOM_MODE:
         raise commands.BadArgument("A doorbell lobby is only used with Private mode.")
     if lobbychannel is not None and lobbychannel.id == channel.id:
         raise commands.BadArgument("The waiting lobby must be separate from the creation channel.")
-    rooms = ctx.bot.get_cog("SemiRooms")
+    rooms = ctx.bot.get_cog("PrivateRooms")
     waiting_lobby = ctx.bot.get_cog("RoomRinging").lobby
     async with rooms.lock(("lobbies", ctx.guild.id)):
         configured = await ctx.bot.db.lobbies.list(ctx.guild.id)
         if any(row["settings_json"].get("RingLobbyID") == channel.id for row in configured):
             raise commands.BadArgument("That channel is a waiting lobby. Choose a separate creation channel.")
-        if mode == "semi":
+        if mode == PRIVATE_ROOM_MODE:
             await waiting_lobby.validate_configuration(ctx.guild, channel, lobbychannel)
         existing = await ctx.bot.db.lobbies.get(ctx.guild.id, channel.id)
         if role is None:
@@ -86,7 +90,7 @@ async def set_lobby(
         # in reverse order if a later operation fails before the single database write.
         async with AsyncExitStack() as rollback:
             await apply_lobby_gate(ctx.guild, channel.id, settings, rollback=rollback)
-            if mode == "semi":
+            if mode == PRIVATE_ROOM_MODE:
                 waiting = await waiting_lobby.prepare_lobby(ctx.guild, channel, lobbychannel, rollback)
                 if settings.get("RingLobbyID") != waiting.id:
                     settings.pop("RingHelpMessageID", None)
@@ -108,6 +112,6 @@ async def set_lobby(
     if waiting is not None:
         access += f" Visitors can wait in {waiting.mention} and use `/room ring`."
     await ctx.reply(
-        f"**{channel.name}** is now a {'private' if mode == 'semi' else 'temporary'} room lobby. {access}",
+        f"**{channel.name}** is now a {'private' if mode == PRIVATE_ROOM_MODE else 'temporary'} room lobby. {access}",
         allowed_mentions=discord.AllowedMentions.none(),
     )

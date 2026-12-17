@@ -10,9 +10,9 @@ from music.commands import Music
 from rooms.commands.lobby import set_lobby
 from rooms.commands.room import RoomCommands
 from rooms.help import RoomHelpView
-from rooms.private import SemiRooms
+from rooms.private import PrivateRooms
 from rooms.ringing.service import RoomRinging
-from rooms.temporary import VoiceChannels
+from rooms.temporary import TemporaryRooms
 from utilities.idle_voice import IdleVoice
 from utilities.sql_console import SQLConsole
 
@@ -40,8 +40,8 @@ class UtilityBot(commands.Bot):
         """Initialize storage and register all commands before syncing the global command tree."""
         await self.db.init()
         self.add_view(RoomHelpView())
-        await self.add_cog(VoiceChannels(self, self.db))
-        await self.add_cog(SemiRooms(self, self.db))
+        await self.add_cog(TemporaryRooms(self, self.db))
+        await self.add_cog(PrivateRooms(self, self.db))
         await self.add_cog(RoomRinging(self))
         await self.add_cog(RoomCommands(self))
         await self.add_cog(SQLConsole(self))

@@ -67,7 +67,7 @@ class RoomAccess:
             channel_id = owned[0]["channel_id"]
         else:
             channel_id = channel.id
-        service = self.bot.get_cog("SemiRooms")
+        service = self.bot.get_cog("PrivateRooms")
         async with service.lock(("channel", channel_id)):
             row = await self.bot.db.private_rooms.get(ctx.guild.id, channel_id)
             if row is None:
@@ -119,7 +119,7 @@ class RoomAccess:
         """Serialize access edits with visibility changes and recheck the caller against the current channel.
 
         Removing an entry restores inherited access. A denial keeps an explicit Connect restriction."""
-        service = self.bot.get_cog("SemiRooms")
+        service = self.bot.get_cog("PrivateRooms")
         changed, skipped_managers, skipped_others = [], [], []
         async with service.lock(("channel", channel.id)):
             current = await ctx.guild.fetch_channel(channel.id)

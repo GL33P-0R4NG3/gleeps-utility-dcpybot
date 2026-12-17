@@ -11,7 +11,7 @@ from data.repositories import Repository
 from settings import normalize_settings
 
 
-class Lobbies(Repository):
+class LobbyRepository(Repository):
     async def save(
         self,
         guild_id: int,

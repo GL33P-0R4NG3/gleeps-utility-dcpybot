@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 
 from data.database import Database
-from rooms.temporary import DELETE_DELAY, VoiceChannels
+from rooms.temporary import DELETE_DELAY, TemporaryRooms
 
 
 def http_error(kind=discord.Forbidden):
@@ -110,7 +110,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             await bot.setup_hook()
             db.init.assert_awaited_once()
             bot.tree.sync.assert_awaited_once()
-            cog = bot.get_cog("VoiceChannels")
+            cog = bot.get_cog("TemporaryRooms")
             self.assertIsNotNone(cog)
             self.assertTrue(cog.prune_expired.is_running())
             task = cog.prune_expired.get_task()
@@ -139,7 +139,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         self.guild.fetch_channel = AsyncMock()
         self.bot = Mock()
         self.bot.get_guild.return_value = self.guild
-        self.service = VoiceChannels(self.bot, self.db)
+        self.service = TemporaryRooms(self.bot, self.db)
         self.row = (1, 4, 2, 3, "room", "general", int(time.time()) - 10, True, "{}")
 
     async def test_failed_delete_retains_tracking(self):

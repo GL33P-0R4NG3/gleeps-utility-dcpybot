@@ -5,7 +5,7 @@ from __future__ import annotations
 from data.repositories import Repository
 
 
-class Ringing(Repository):
+class RingMessageRepository(Repository):
     async def schedule_cleanup(self, guild_id: int, channel_id: int, message_id: int, delete_at: int) -> None:
         async with self.connect() as db:
             await db.execute(

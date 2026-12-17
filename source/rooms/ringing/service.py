@@ -13,6 +13,7 @@ from rooms.ringing import REQUEST_TIMEOUT
 from rooms.ringing.lobby import WaitingLobby
 from rooms.ringing.request import RingRequest
 from rooms.ringing.validation import validate_visit
+from settings import PRIVATE_ROOM_MODE
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ class RoomRinging(commands.Cog):
         self.prompts = commands.CooldownMapping.from_cooldown(1, 60, commands.BucketType.member)
 
     def room_lock(self, room_id: int):
-        return self.bot.get_cog("SemiRooms").lock(("channel", room_id))
+        return self.bot.get_cog("PrivateRooms").lock(("channel", room_id))
 
     async def cog_load(self):
         self.cleanup.start()
@@ -68,7 +69,7 @@ class RoomRinging(commands.Cog):
         if channel.guild.id != ctx.guild.id:
             raise commands.BadArgument("Choose a room in this server.")
         key = (ctx.guild.id, ctx.author.id, channel.id)
-        async with self.bot.get_cog("SemiRooms").lock(("ring", *key)):
+        async with self.bot.get_cog("PrivateRooms").lock(("ring", *key)):
             previous = self.pending.get(key)
             if previous is not None and time.monotonic() >= previous.deadline:
                 await previous.on_timeout()
@@ -167,7 +168,7 @@ class RoomRinging(commands.Cog):
             rows = await self.bot.db.lobbies.list(member.guild.id)
             if not any(
                 row["settings_json"].get("RingLobbyID") == after.channel.id
-                and row["settings_json"]["RoomMode"] == "semi"
+                and row["settings_json"]["RoomMode"] == PRIVATE_ROOM_MODE
                 for row in rows
             ):
                 return

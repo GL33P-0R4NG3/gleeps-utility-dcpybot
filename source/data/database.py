@@ -5,11 +5,11 @@ from contextlib import asynccontextmanager
 import aiosqlite
 
 from data.migrations import initialize_schema
-from data.repositories.guilds import Guilds
-from data.repositories.lobbies import Lobbies
-from data.repositories.private_rooms import PrivateRooms
-from data.repositories.ringing import Ringing
-from data.repositories.temporary_rooms import TemporaryRooms
+from data.repositories.guilds import GuildRepository
+from data.repositories.lobbies import LobbyRepository
+from data.repositories.private_rooms import PrivateRoomRepository
+from data.repositories.ringing import RingMessageRepository
+from data.repositories.temporary_rooms import TemporaryRoomRepository
 
 
 class Database:
@@ -17,11 +17,11 @@ class Database:
 
     def __init__(self, path: str = "utility_bot.db"):
         self.path = path
-        self.guilds = Guilds(self.connect)
-        self.lobbies = Lobbies(self.connect)
-        self.temporary_rooms = TemporaryRooms(self.connect)
-        self.private_rooms = PrivateRooms(self.connect)
-        self.ringing = Ringing(self.connect)
+        self.guilds = GuildRepository(self.connect)
+        self.lobbies = LobbyRepository(self.connect)
+        self.temporary_rooms = TemporaryRoomRepository(self.connect)
+        self.private_rooms = PrivateRoomRepository(self.connect)
+        self.ringing = RingMessageRepository(self.connect)
 
     @asynccontextmanager
     async def connect(self):
