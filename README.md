@@ -123,10 +123,18 @@ For a new lobby, the optional `role` controls who can **create** rooms. It defau
 
 | Package | Responsibilities |
 | --- | --- |
-| [`rooms/`](source/rooms) | Temporary and private room lifecycles, lobby access, permission changes, and doorbell requests |
+| [`rooms/`](source/rooms) | Temporary and private room lifecycles, access changes, and deletion confirmations |
+| [`rooms/commands/`](source/rooms/commands) | The `/room` command tree and `/setlobby` setup, including rollback if configuration fails |
+| [`rooms/ringing/`](source/rooms/ringing) | Doorbell requests, waiting lobby setup, eligibility checks, and Discord buttons and dialogs |
 | [`music/`](source/music) | Playback commands, queue state, live views, YouTube lookup, and audio buffering |
-| [`data/`](source/data) | SQLite queries, schema migrations, and backups |
+| [`data/`](source/data) | SQLite connection settings, schema migrations, backups, and [repositories for each feature](source/data/repositories) |
 | [`utilities/`](source/utilities) | Owner-only tools for voice sessions and database diagnostics |
+
+### How a doorbell request works
+
+When a visitor runs `/room ring`, the [room command](source/rooms/commands/room.py) hands the request to the [doorbell service](source/rooms/ringing/service.py). The service checks eligibility and posts a card in the destination room. Each button acts on the [same pending request](source/rooms/ringing/request.py), so two people clicking **Allow** at once can only admit the visitor once.
+
+The bot [checks permissions again](source/rooms/ringing/validation.py) before moving the visitor. Someone might have left the waiting lobby or lost access while the card was open. If the bot restarts, the request expires and the [cleanup records](source/data/repositories/ringing.py) let it remove old cards.
 
 ### Runtime behavior
 
