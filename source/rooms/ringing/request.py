@@ -9,8 +9,8 @@ from discord.ext import commands
 
 from rooms.permissions import apply_member_defaults
 from rooms.ringing import REQUEST_TIMEOUT
+from rooms.ringing.ring_views import RingView, private_reply
 from rooms.ringing.validation import check_responder, validate_visit
-from rooms.ringing.views import RingView, private_reply
 
 log = logging.getLogger(__name__)
 

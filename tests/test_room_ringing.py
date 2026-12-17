@@ -11,13 +11,13 @@ import discord
 from discord.ext import commands
 
 from data.database import Database
-from rooms.commands.lobby import set_lobby
+from rooms.commands.set_lobby import set_lobby
 from rooms.private import PrivateRooms
-from rooms.ringing.lobby import LOBBY_PERMISSIONS
 from rooms.ringing.request import RingRequest
+from rooms.ringing.ring_views import IgnoreReasonModal, RingConfirmation
 from rooms.ringing.service import RoomRinging
 from rooms.ringing.validation import validate_visit
-from rooms.ringing.views import IgnoreReasonModal, RingConfirmation
+from rooms.ringing.waiting_lobby import LOBBY_PERMISSIONS
 from test_room_features import discord_error, permission_fixture
 
 

@@ -8,8 +8,8 @@ from weakref import WeakValueDictionary
 import discord
 from discord.ext import commands
 
-from music.playback import Request, Track, log_voice_state, wait_for_voice_encryption
-from music.queue import IDLE_TIMEOUT, Session, next_track
+from music.audio import Request, Track, log_voice_state, wait_for_voice_encryption
+from music.session import IDLE_TIMEOUT, Session, next_track
 from music.youtube import youtube_query
 
 

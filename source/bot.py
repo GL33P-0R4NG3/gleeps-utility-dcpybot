@@ -8,8 +8,8 @@ from discord.ext import commands
 from data.database import Database
 from music.commands.playback import Music
 from music.commands.queue import QueueCommands
-from rooms.commands.lobby import set_lobby
 from rooms.commands.room import RoomCommands
+from rooms.commands.set_lobby import set_lobby
 from rooms.help import RoomHelpView
 from rooms.private import PrivateRooms
 from rooms.ringing.service import RoomRinging

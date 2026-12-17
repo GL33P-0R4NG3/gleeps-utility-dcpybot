@@ -8,7 +8,7 @@ from data.migrations import initialize_schema
 from data.repositories.guilds import GuildRepository
 from data.repositories.lobbies import LobbyRepository
 from data.repositories.private_rooms import PrivateRoomRepository
-from data.repositories.ringing import RingMessageRepository
+from data.repositories.ring_messages import RingMessageRepository
 from data.repositories.temporary_rooms import TemporaryRoomRepository
 
 

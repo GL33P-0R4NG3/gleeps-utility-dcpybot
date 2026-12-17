@@ -7,7 +7,7 @@ from weakref import WeakSet
 import discord
 from discord.ext import commands
 
-from music.playback import Request, Track, prepare_track
+from music.audio import Request, Track, prepare_track
 
 IDLE_TIMEOUT = 3600
 QUEUE_LIMIT = 1000

@@ -10,9 +10,9 @@ from discord.ext import commands, tasks
 
 from rooms.permissions import can_manage_room
 from rooms.ringing import REQUEST_TIMEOUT
-from rooms.ringing.lobby import WaitingLobby
 from rooms.ringing.request import RingRequest
 from rooms.ringing.validation import validate_visit
+from rooms.ringing.waiting_lobby import WaitingLobby
 from settings import PRIVATE_ROOM_MODE
 
 log = logging.getLogger(__name__)

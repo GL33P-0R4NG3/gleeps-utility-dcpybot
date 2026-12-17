@@ -18,10 +18,10 @@ from discord.ext.commands.view import StringView
 from data.database import Database
 from data.sql_runner import execute_sql, run_sql
 from rooms.commands.room import RoomCommands
+from rooms.delete_room_view import DeleteRoomView
 from rooms.permissions import can_manage_room, visibility_overwrites
 from rooms.private import PrivateRooms
 from rooms.temporary import TemporaryRooms
-from rooms.views import DeleteRoomView
 from utilities.sql_console import SQLConsole, SQLModal, SQLView
 
 
@@ -606,7 +606,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("deleted", ctx.reply.await_args.args[0])
 
     async def test_lobby_command_order_and_everyone_converter(self):
-        from rooms.commands.lobby import AccessRoleConverter, set_lobby
+        from rooms.commands.set_lobby import AccessRoleConverter, set_lobby
 
         self.assertEqual(list(set_lobby.clean_params), ["mode", "channel", "role", "lobbychannel"])
         ctx = Mock()
@@ -625,16 +625,16 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         ctx.reply = AsyncMock()
         channel = Mock(id=20)
-        with patch("rooms.commands.lobby.apply_lobby_gate", new=AsyncMock()):
+        with patch("rooms.commands.set_lobby.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "temp", channel, ctx.guild.default_role)
         self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["RoomMode"], "temporary")
         ctx.guild.default_role.is_default.return_value = True
-        with patch("rooms.commands.lobby.apply_lobby_gate", new=AsyncMock()):
+        with patch("rooms.commands.set_lobby.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", channel, ctx.guild.default_role)
         self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["GateRoleID"], ctx.guild.default_role.id)
 
     async def test_setlobby_without_role_preserves_existing_gate_without_creating_roles(self):
-        from rooms.commands.lobby import set_lobby
+        from rooms.commands.set_lobby import set_lobby
 
         role = Mock(id=99)
         role.is_default.return_value = False
@@ -651,7 +651,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.get_cog.return_value.lobby.validate_configuration = AsyncMock()
         ctx.bot.db.lobbies.save = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
-        with patch("rooms.commands.lobby.apply_lobby_gate", new=AsyncMock()):
+        with patch("rooms.commands.set_lobby.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", Mock(id=20))
         self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["GateRoleID"], 99)
         ctx.guild.create_role.assert_not_awaited()

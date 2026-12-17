@@ -6,7 +6,7 @@ import discord
 from discord.ext import commands
 
 from music.commands.playback import Music
-from music.views import QueueView
+from music.queue_view import QueueView
 
 
 class QueueCommands(commands.Cog):

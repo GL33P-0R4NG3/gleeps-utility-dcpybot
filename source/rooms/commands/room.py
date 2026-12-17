@@ -6,7 +6,7 @@ import discord
 from discord.ext import commands
 
 from rooms.access import RoomAccess
-from rooms.views import DeleteRoomView
+from rooms.delete_room_view import DeleteRoomView
 
 log = logging.getLogger(__name__)
 
