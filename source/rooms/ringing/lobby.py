@@ -28,7 +28,7 @@ class WaitingLobby:
 
     async def prepare_lobby(self, guild, creation_channel, lobbychannel, rollback):
         """Prepare Discord changes under the caller's guild lock, before committing settings."""
-        rows = await self.bot.db.list_lobbies(guild.id)
+        rows = await self.bot.db.lobbies.list(guild.id)
         creation_ids = {row["lobby_id"] for row in rows} | {creation_channel.id}
         if lobbychannel is None:
             current = next((row for row in rows if row["lobby_id"] == creation_channel.id), None)
@@ -50,9 +50,9 @@ class WaitingLobby:
                 raise commands.BadArgument("Choose a voice lobby in this server.")
             if lobbychannel.id in creation_ids:
                 raise commands.BadArgument("The waiting lobby must be separate from room-creation channels.")
-            if await self.bot.db.get_semi_room(
+            if await self.bot.db.private_rooms.get(
                 guild.id, lobbychannel.id
-            ) or await self.bot.db.get_voice_channel(guild.id, lobbychannel.id):
+            ) or await self.bot.db.temporary_rooms.get(guild.id, lobbychannel.id):
                 raise commands.BadArgument("A managed room cannot also be the waiting lobby.")
             lobbychannel = await guild.fetch_channel(lobbychannel.id)
             original = lobbychannel.overwrites
@@ -86,7 +86,7 @@ class WaitingLobby:
         async with self.bot.get_cog("SemiRooms").lock(("ring-help", guild.id, lobbychannel.id)):
             rows = [
                 row
-                for row in await self.bot.db.list_lobbies(guild.id)
+                for row in await self.bot.db.lobbies.list(guild.id)
                 if row["settings_json"].get("RingLobbyID") == lobbychannel.id
             ]
             message = None
@@ -101,7 +101,7 @@ class WaitingLobby:
                 message = await lobbychannel.send(LOBBY_HELP, allowed_mentions=discord.AllowedMentions.none())
             for row in rows:
                 if row["settings_json"].get("RingHelpMessageID") != message.id:
-                    await self.bot.db.update_lobby_setting(
+                    await self.bot.db.lobbies.update_setting(
                         guild.id, row["lobby_id"], "RingHelpMessageID", message.id
                     )
             return message
@@ -114,9 +114,9 @@ class WaitingLobby:
             return
         if lobbychannel.guild.id != guild.id or not isinstance(lobbychannel, discord.VoiceChannel):
             raise commands.BadArgument("Choose a voice lobby in this server.")
-        if lobbychannel.id == creation_channel.id or await self.bot.db.get_lobby(guild.id, lobbychannel.id):
+        if lobbychannel.id == creation_channel.id or await self.bot.db.lobbies.get(guild.id, lobbychannel.id):
             raise commands.BadArgument("The waiting lobby must be separate from room-creation channels.")
-        if await self.bot.db.get_semi_room(guild.id, lobbychannel.id) or await self.bot.db.get_voice_channel(
+        if await self.bot.db.private_rooms.get(
             guild.id, lobbychannel.id
-        ):
+        ) or await self.bot.db.temporary_rooms.get(guild.id, lobbychannel.id):
             raise commands.BadArgument("A managed room cannot also be the waiting lobby.")

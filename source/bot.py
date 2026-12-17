@@ -6,7 +6,7 @@ from contextlib import AsyncExitStack
 import discord
 from discord.ext import commands
 
-from data.db_helper import DBHelper
+from data.database import Database
 from music.commands import Music
 from rooms.commands import RoomCommands
 from rooms.creation_lobby import apply_lobby_gate
@@ -28,7 +28,7 @@ class UtilityBot(commands.Bot):
         intents.members = True
         intents.message_content = True
         super().__init__(command_prefix="g!", intents=intents)
-        self.db = db if db is not None else DBHelper()
+        self.db = db if db is not None else Database()
         self.voice_activity: dict[int, str] = {}
         self.before_invoke(self.defer_slash_response)
 
@@ -135,12 +135,12 @@ async def set_lobby(
     rooms = ctx.bot.get_cog("SemiRooms")
     waiting_lobby = ctx.bot.get_cog("RoomRinging").lobby
     async with rooms.lock(("lobbies", ctx.guild.id)):
-        configured = await ctx.bot.db.list_lobbies(ctx.guild.id)
+        configured = await ctx.bot.db.lobbies.list(ctx.guild.id)
         if any(row["settings_json"].get("RingLobbyID") == channel.id for row in configured):
             raise commands.BadArgument("That channel is a waiting lobby. Choose a separate creation channel.")
         if mode == "semi":
             await waiting_lobby.validate_configuration(ctx.guild, channel, lobbychannel)
-        existing = await ctx.bot.db.get_lobby(ctx.guild.id, channel.id)
+        existing = await ctx.bot.db.lobbies.get(ctx.guild.id, channel.id)
         if role is None:
             from rooms.creation_lobby import gate_role_id
 
@@ -153,7 +153,7 @@ async def set_lobby(
         settings = (
             existing["settings_json"].copy()
             if existing is not None
-            else await ctx.bot.db.get_settings_guild(ctx.guild.id)
+            else await ctx.bot.db.guilds.get_settings(ctx.guild.id)
         )
         settings.update(RoomMode=mode, GateRoleID=role.id)
         waiting = None
@@ -166,7 +166,7 @@ async def set_lobby(
                 if settings.get("RingLobbyID") != waiting.id:
                     settings.pop("RingHelpMessageID", None)
                 settings["RingLobbyID"] = waiting.id
-            await ctx.bot.db.set_lobby(ctx.guild.id, channel.id, settings)
+            await ctx.bot.db.lobbies.save(ctx.guild.id, channel.id, settings)
             rollback.pop_all()
     if waiting is not None:
         try:

@@ -66,10 +66,12 @@ class DeleteRoomView(discord.ui.View):
             mode, row = await self.cog.managed_room(channel, member)
             await channel.delete(reason=f"Room deletion confirmed by {member.id}")
             if mode == "temporary":
-                await self.cog.bot.db.delete_voice_channel(guild.id, row["lobby_id"], channel.id)
-                await self.cog.bot.db.delete_settings_user(guild.id, row["lobby_id"], row["owner_id"])
+                await self.cog.bot.db.temporary_rooms.delete(guild.id, row["lobby_id"], channel.id)
+                await self.cog.bot.db.temporary_rooms.delete_user_settings(
+                    guild.id, row["lobby_id"], row["owner_id"]
+                )
             else:
-                await self.cog.bot.db.delete_semi_room(guild.id, channel.id)
+                await self.cog.bot.db.private_rooms.delete(guild.id, channel.id)
             text = "Room deleted. Its access role, if any, was kept."
             log.info(
                 "Room deletion confirmed guild_id=%s channel_id=%s actor_id=%s",
@@ -114,10 +116,10 @@ class RoomCommands(commands.Cog):
         self.bot = bot
 
     async def managed_room(self, channel, member):
-        row = await self.bot.db.get_voice_channel(channel.guild.id, channel.id)
+        row = await self.bot.db.temporary_rooms.get(channel.guild.id, channel.id)
         mode = "temporary"
         if row is None:
-            row = await self.bot.db.get_semi_room(channel.guild.id, channel.id)
+            row = await self.bot.db.private_rooms.get(channel.guild.id, channel.id)
             mode = "private"
         if row is None:
             raise commands.BadArgument("This channel is not a room managed by this bot.")
@@ -154,12 +156,12 @@ class RoomCommands(commands.Cog):
             # Even administrators default only to their own rooms.
             private = [
                 dict(row, room_label="Private")
-                for row in await self.bot.db.list_semi_rooms(ctx.guild.id)
+                for row in await self.bot.db.private_rooms.list(ctx.guild.id)
                 if row["owner_id"] == ctx.author.id
             ]
             temporary = [
                 dict(row, room_label="Temporary")
-                for row in await self.bot.db.get_member_voice_channels(ctx.guild.id, ctx.author.id)
+                for row in await self.bot.db.temporary_rooms.list_by_owner(ctx.guild.id, ctx.author.id)
             ]
             owned = private + temporary
             if not owned:
@@ -180,9 +182,9 @@ class RoomCommands(commands.Cog):
             channel_id = channel.id
         service = self.bot.get_cog("SemiRooms")
         async with service.lock(("channel", channel_id)):
-            row = await self.bot.db.get_semi_room(ctx.guild.id, channel_id)
+            row = await self.bot.db.private_rooms.get(ctx.guild.id, channel_id)
             if row is None:
-                row = await self.bot.db.get_voice_channel(ctx.guild.id, channel_id)
+                row = await self.bot.db.temporary_rooms.get(ctx.guild.id, channel_id)
             is_admin = ctx.author.id == ctx.guild.owner_id or ctx.author.guild_permissions.administrator
             if row is None or (row["owner_id"] != ctx.author.id and not is_admin):
                 await ctx.reply(
@@ -281,7 +283,7 @@ class RoomCommands(commands.Cog):
                 raise commands.BadArgument(
                     "The room owner's access and management cannot be revoked with this command."
                 )
-            previous_openers = await self.bot.db.list_room_openers(ctx.guild.id, channel.id)
+            previous_openers = await self.bot.db.private_rooms.list_openers(ctx.guild.id, channel.id)
             openers = set(previous_openers)
             overwrites = current.overwrites
             for member in members:
@@ -343,13 +345,15 @@ class RoomCommands(commands.Cog):
                     )
                 # Keep persistence and the API edit consistent if Discord rejects it.
                 # Reconciliation uses the same lock and cannot observe this intermediate state.
-                await self.bot.db.replace_room_openers(ctx.guild.id, channel.id, openers)
+                await self.bot.db.private_rooms.replace_openers(ctx.guild.id, channel.id, openers)
                 try:
                     await current.edit(
                         overwrites=overwrites, reason=f"Room member permissions updated by {ctx.author.id}"
                     )
                 except Exception:
-                    await self.bot.db.replace_room_openers(ctx.guild.id, channel.id, previous_openers)
+                    await self.bot.db.private_rooms.replace_openers(
+                        ctx.guild.id, channel.id, previous_openers
+                    )
                     raise
         action = (
             "Management"

@@ -37,7 +37,7 @@ class Music(commands.Cog):
     async def allowed(self, ctx):
         if ctx.author.guild_permissions.administrator:
             return True
-        settings = await ctx.bot.db.get_settings_guild(ctx.guild.id)
+        settings = await ctx.bot.db.guilds.get_settings(ctx.guild.id)
         return any(role.id == settings.get("PlayRoleID") for role in ctx.author.roles)
 
     @commands.hybrid_command()
@@ -47,7 +47,7 @@ class Music(commands.Cog):
     @commands.has_guild_permissions(administrator=True)
     async def setplayrole(self, ctx, role: discord.Role = None):
         """Choose who can play music. Omit the role for administrators only."""
-        await ctx.bot.db.set_play_role(ctx.guild.id, role.id if role else None)
+        await ctx.bot.db.guilds.set_play_role(ctx.guild.id, role.id if role else None)
         await ctx.reply(
             f"{role.mention} and administrators can play music."
             if role

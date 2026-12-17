@@ -10,7 +10,7 @@ import discord
 from discord.ext import commands
 
 from bot import set_lobby
-from data.db_helper import DBHelper
+from data.database import Database
 from rooms.private import SemiRooms
 from rooms.ringing.lobby import LOBBY_PERMISSIONS
 from rooms.ringing.request import RingRequest
@@ -24,12 +24,12 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.db = DBHelper(str(Path(self.temp.name) / "rooms.db"))
+        self.db = Database(str(Path(self.temp.name) / "rooms.db"))
         await self.db.init()
-        await self.db.get_settings_guild(1)
-        await self.db.set_lobby(1, 30, {"RoomMode": "semi", "RingLobbyID": 40})
-        await self.db.set_semi_room(1, 20, 10)
-        await self.db.update_semi_state(20, hidden=False, expires_at=None)
+        await self.db.guilds.get_settings(1)
+        await self.db.lobbies.save(1, 30, {"RoomMode": "semi", "RingLobbyID": 40})
+        await self.db.private_rooms.save(1, 20, 10)
+        await self.db.private_rooms.update_state(20, hidden=False, expires_at=None)
         self.room, self.owner, self.manager, self.guest, self.role = permission_fixture()
         self.guild = self.room.guild
         self.guild.unavailable = False
@@ -156,10 +156,10 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(commands.BadArgument, "inactive or empty"):
             await validate_visit(self.bot, self.guest, 20)
         self.room.members = [self.owner]
-        await self.db.update_semi_state(20, hidden=True, expires_at=None)
+        await self.db.private_rooms.update_state(20, hidden=True, expires_at=None)
         with self.assertRaisesRegex(commands.BadArgument, "inactive or empty"):
             await validate_visit(self.bot, self.guest, 20)
-        await self.db.update_semi_state(20, hidden=False, expires_at=None)
+        await self.db.private_rooms.update_state(20, hidden=False, expires_at=None)
         self.room.user_limit = 1
         with self.assertRaisesRegex(commands.BadArgument, "full"):
             await validate_visit(self.bot, self.guest, 20)
@@ -188,7 +188,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_guest_and_opener_cannot_approve(self):
         request = await self.request()
-        await self.db.replace_room_openers(1, 20, {self.guest.id})
+        await self.db.private_rooms.replace_openers(1, 20, {self.guest.id})
         await request.decide(self.interaction(self.guest), allow=True)
         self.guest.move_to.assert_not_awaited()
         self.assertFalse(request.done)
@@ -250,33 +250,33 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         await set_lobby.callback(self.ctx, "semi", self.creation, self.role, waiting)
 
     async def test_failed_waiting_room_setup_restores_gate_and_does_not_create_row(self):
-        await self.db.delete_lobby(1, 30)
+        await self.db.lobbies.delete(1, 30)
         self.guild.create_voice_channel.side_effect = discord_error(discord.Forbidden)
         with self.assertRaises(discord.Forbidden):
             await self.configure_lobby()
-        self.assertIsNone(await self.db.get_lobby(1, 30))
+        self.assertIsNone(await self.db.lobbies.get(1, 30))
         self.assertEqual(self.creation.edit.await_count, 2)
         self.assertEqual(self.creation.edit.await_args.kwargs["overwrites"], {})
 
     async def test_failed_save_restores_existing_waiting_permissions_and_settings(self):
-        before = await self.db.get_lobby(1, 30)
+        before = await self.db.lobbies.get(1, 30)
         self.lobby.overwrites = {self.guest: discord.PermissionOverwrite(connect=False)}
-        with patch.object(self.db, "set_lobby", side_effect=RuntimeError("save failed")):
+        with patch.object(self.db.lobbies, "save", side_effect=RuntimeError("save failed")):
             with self.assertRaisesRegex(RuntimeError, "save failed"):
                 await self.configure_lobby()
-        self.assertEqual(await self.db.get_lobby(1, 30), before)
+        self.assertEqual(await self.db.lobbies.get(1, 30), before)
         self.assertEqual(self.lobby.edit.await_count, 2)
         self.assertIs(self.lobby.edit.await_args.kwargs["overwrites"][self.guest].connect, False)
         self.lobby.delete.assert_not_awaited()
         self.lobby.send.assert_not_awaited()
 
     async def test_failed_save_removes_only_new_waiting_channel(self):
-        await self.db.update_lobby_setting(1, 30, "RingLobbyID", 99)
-        with patch.object(self.db, "set_lobby", side_effect=RuntimeError("save failed")):
+        await self.db.lobbies.update_setting(1, 30, "RingLobbyID", 99)
+        with patch.object(self.db.lobbies, "save", side_effect=RuntimeError("save failed")):
             with self.assertRaisesRegex(RuntimeError, "save failed"):
                 await self.configure_lobby()
         self.lobby.delete.assert_awaited_once()
-        row = await self.db.get_lobby(1, 30)
+        row = await self.db.lobbies.get(1, 30)
         self.assertEqual(row["settings_json"]["RingLobbyID"], 99)
 
     async def test_setup_reuses_lobby_and_opens_restricted_overwrites(self):
@@ -294,11 +294,11 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(overwrites[self.guest].manage_channels)
 
     async def test_setup_creates_and_persists_missing_lobby(self):
-        await self.db.update_lobby_setting(1, 30, "RingLobbyID", 99)
+        await self.db.lobbies.update_setting(1, 30, "RingLobbyID", 99)
         await self.configure_lobby()
         self.guild.create_voice_channel.assert_awaited_once()
         self.assertEqual(self.guild.create_voice_channel.await_args.args[0], "🛎️ Lobby")
-        row = await self.db.get_lobby(1, 30)
+        row = await self.db.lobbies.get(1, 30)
         self.assertEqual(row["settings_json"]["RingLobbyID"], 40)
         await self.configure_lobby()
         self.guild.create_voice_channel.assert_awaited_once()
@@ -310,7 +310,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.lobby.edit.assert_not_awaited()
 
     async def test_join_pings_in_lobby_without_dm_or_repeated_instructions(self):
-        await self.db.update_lobby_setting(1, 30, "RingHelpMessageID", 201)
+        await self.db.lobbies.update_setting(1, 30, "RingHelpMessageID", 201)
         await self.service.on_voice_state_update(self.guest, Mock(channel=None), Mock(channel=self.lobby))
         self.guest.send.assert_not_awaited()
         self.lobby.send.assert_awaited_once()
@@ -448,16 +448,16 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(request.done)
 
     async def test_cleanup_survives_restart_and_retries_discord_failure(self):
-        await self.db.schedule_ring_cleanup(1, 20, 999, 0)
+        await self.db.ringing.schedule_cleanup(1, 20, 999, 0)
         message = Mock(delete=AsyncMock(side_effect=discord_error(discord.Forbidden)))
         self.room.get_partial_message.return_value = message
         restarted = RoomRinging(self.bot)
         with self.assertLogs("rooms.ringing", level="WARNING"):
             await restarted.cleanup_messages()
-        self.assertEqual(len(await self.db.due_ring_messages(1)), 1)
+        self.assertEqual(len(await self.db.ringing.due_messages(1)), 1)
         message.delete.side_effect = discord_error(discord.NotFound)
         await restarted.cleanup_messages()
-        self.assertEqual(await self.db.due_ring_messages(1), [])
+        self.assertEqual(await self.db.ringing.due_messages(1), [])
 
     async def test_effective_join_access_rejects_ring_before_lower_priority_denies(self):
         self.room.overwrites[self.role].connect = False
@@ -504,15 +504,15 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(request.done)
 
     async def test_deleted_guide_is_replaced_and_recorded(self):
-        await self.db.update_lobby_setting(1, 30, "RingHelpMessageID", 100)
+        await self.db.lobbies.update_setting(1, 30, "RingHelpMessageID", 100)
         self.lobby.fetch_message.side_effect = discord_error(discord.NotFound)
         guide = await self.service.lobby.usage_message(self.lobby)
         self.assertEqual(guide.id, 201)
-        row = await self.db.get_lobby(1, 30)
+        row = await self.db.lobbies.get(1, 30)
         self.assertEqual(row["settings_json"]["RingHelpMessageID"], 201)
 
     async def test_existing_guide_is_reused_without_rewriting_user_wording(self):
-        await self.db.update_lobby_setting(1, 30, "RingHelpMessageID", 201)
+        await self.db.lobbies.update_setting(1, 30, "RingHelpMessageID", 201)
         await self.service.lobby.usage_message(self.lobby)
         self.lobby.send.assert_not_awaited()
         self.lobby.fetch_message.return_value.edit.assert_not_called()

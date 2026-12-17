@@ -48,13 +48,13 @@ class VoiceChannels(commands.Cog):
         for channel in (before.channel, after.channel):
             if channel is not None:
                 try:
-                    row = await self.db.get_voice_channel(member.guild.id, channel.id)
+                    row = await self.db.temporary_rooms.get(member.guild.id, channel.id)
                     if row:
                         occupied = room_is_occupied(channel)
                         if not occupied and row.get("last_dc_time") is not None:
                             continue
                         expiry = None if occupied else int(time.time()) + DELETE_DELAY
-                        await self.db.update_voice_last_disconnect(member.guild.id, channel.id, expiry)
+                        await self.db.temporary_rooms.set_expiry(member.guild.id, channel.id, expiry)
                 except Exception:
                     log.exception(
                         "Voice state reconciliation failed guild_id=%s channel_id=%s",
@@ -86,9 +86,9 @@ class VoiceChannels(commands.Cog):
     async def on_guild_channel_delete(self, channel):
         """Native deletions cannot be cancelled; release the owner's slot immediately."""
         try:
-            row = await self.db.get_voice_channel(channel.guild.id, channel.id)
+            row = await self.db.temporary_rooms.get(channel.guild.id, channel.id)
             if row:
-                await self.db.delete_voice_channel(channel.guild.id, row["lobby_id"], channel.id)
+                await self.db.temporary_rooms.delete(channel.guild.id, row["lobby_id"], channel.id)
                 log.info(
                     "Deleted room tracking removed guild_id=%s channel_id=%s", channel.guild.id, channel.id
                 )
@@ -114,21 +114,21 @@ class VoiceChannels(commands.Cog):
 
     async def create_room(self, member, lobby_channel):
         guild = member.guild
-        lobby = await self.db.get_lobby(guild.id, lobby_channel.id)
+        lobby = await self.db.lobbies.get(guild.id, lobby_channel.id)
         if lobby is None:
             return
         settings = lobby["settings_json"]
         if settings.get("RoomMode", "temporary") != "temporary" or not may_create_room(member, settings):
             return
         # Refresh missing records before applying the server-wide one-room limit.
-        existing = await self.db.get_member_voice_channels(guild.id, member.id)
+        existing = await self.db.temporary_rooms.list_by_owner(guild.id, member.id)
         for row in existing:
             channel = guild.get_channel(row["channel_id"])
             if channel is None:
                 try:
                     channel = await guild.fetch_channel(row["channel_id"])
                 except discord.NotFound:
-                    await self.db.delete_voice_channel(guild.id, row["lobby_id"], row["channel_id"])
+                    await self.db.temporary_rooms.delete(guild.id, row["lobby_id"], row["channel_id"])
                     continue
             await lobby_channel.send(
                 f"{member.mention} You already own a temporary room: <#{row['channel_id']}>. "
@@ -136,11 +136,11 @@ class VoiceChannels(commands.Cog):
                 delete_after=60,
             )
             return
-        saved = await self.db.get_settings_user(guild.id, lobby_channel.id, member.id) or {}
+        saved = await self.db.temporary_rooms.get_user_settings(guild.id, lobby_channel.id, member.id) or {}
         purpose = "custom" if saved else "general"
         name = saved.get("channel_name", settings["NameDefaults"]["general"])
         if "%num%" in name:
-            number = await self.db.get_count_voice_channels(guild.id, lobby_channel.id)
+            number = await self.db.temporary_rooms.count(guild.id, lobby_channel.id)
             name = name.replace("%num%", str(number))
         name = name.replace("%randnum%", str(randint(0, 999999)).zfill(6))
         if not name.strip() or len(name) > 100:
@@ -155,7 +155,7 @@ class VoiceChannels(commands.Cog):
         )
         tracked = False
         try:
-            await self.db.set_voice_channel(
+            await self.db.temporary_rooms.save(
                 channel_id=channel.id,
                 guild_id=guild.id,
                 lobby_id=lobby_channel.id,
@@ -164,7 +164,7 @@ class VoiceChannels(commands.Cog):
                 channel_name=name,
             )
             tracked = True
-            await self.db.update_voice_last_disconnect(guild.id, channel.id, int(time.time()) + DELETE_DELAY)
+            await self.db.temporary_rooms.set_expiry(guild.id, channel.id, int(time.time()) + DELETE_DELAY)
             if member.voice is None or member.voice.channel != lobby_channel:
                 raise RuntimeError("Member left the lobby during room creation")
             await member.move_to(channel, reason="Moving to requested room")
@@ -174,7 +174,7 @@ class VoiceChannels(commands.Cog):
                 await channel.delete(reason="Rolling back incomplete room creation")
             except discord.NotFound:
                 if tracked:
-                    await self.db.delete_voice_channel(guild.id, lobby_channel.id, channel.id)
+                    await self.db.temporary_rooms.delete(guild.id, lobby_channel.id, channel.id)
             except discord.HTTPException:
                 log.exception(
                     "Room rollback failed guild_id=%s channel_id=%s tracked=%s", guild.id, channel.id, tracked
@@ -182,7 +182,7 @@ class VoiceChannels(commands.Cog):
                 if not tracked:
                     # A transient DB failure may have cleared during the API call.
                     try:
-                        await self.db.set_voice_channel(
+                        await self.db.temporary_rooms.save(
                             channel_id=channel.id,
                             guild_id=guild.id,
                             lobby_id=lobby_channel.id,
@@ -199,7 +199,7 @@ class VoiceChannels(commands.Cog):
                         )
             else:
                 if tracked:
-                    await self.db.delete_voice_channel(guild.id, lobby_channel.id, channel.id)
+                    await self.db.temporary_rooms.delete(guild.id, lobby_channel.id, channel.id)
             raise
         log.info("Room created guild_id=%s channel_id=%s owner_id=%s", guild.id, channel.id, member.id)
         try:
@@ -222,7 +222,7 @@ class VoiceChannels(commands.Cog):
             try:
                 channel = await guild.fetch_channel(channel_id)
             except discord.NotFound:
-                await self.db.delete_voice_channel(guild_id, lobby_id, channel_id)
+                await self.db.temporary_rooms.delete(guild_id, lobby_id, channel_id)
                 log.info("Removed missing room record guild_id=%s channel_id=%s", guild_id, channel_id)
                 return
         if not isinstance(channel, discord.VoiceChannel):
@@ -232,11 +232,11 @@ class VoiceChannels(commands.Cog):
             return
         if room_is_occupied(channel):
             if expiry is not None:
-                await self.db.update_voice_last_disconnect(guild_id, channel_id)
+                await self.db.temporary_rooms.set_expiry(guild_id, channel_id)
             return
         now = int(time.time())
         if expiry is None:
-            await self.db.update_voice_last_disconnect(guild_id, channel_id, now + DELETE_DELAY)
+            await self.db.temporary_rooms.set_expiry(guild_id, channel_id, now + DELETE_DELAY)
             log.info("Started empty-room expiry guild_id=%s channel_id=%s", guild_id, channel_id)
             return
         if expiry > now:
@@ -244,7 +244,7 @@ class VoiceChannels(commands.Cog):
         if save_settings:
             name = channel.name
             if purpose != "custom" and original_name == name:
-                settings = await self.db.get_settings_lobby(guild_id, lobby_id)
+                settings = await self.db.lobbies.get_settings(guild_id, lobby_id)
                 name = settings["NameDefaults"].get(purpose, name)
             saved = {
                 "channel_name": name,
@@ -258,16 +258,16 @@ class VoiceChannels(commands.Cog):
                     for target, overwrite in channel.overwrites.items()
                 ],
             }
-            await self.db.set_settings_user(guild_id, lobby_id, owner_id, saved)
+            await self.db.temporary_rooms.save_user_settings(guild_id, lobby_id, owner_id, saved)
         # A member may join during the database await above.
         if room_is_occupied(channel):
-            await self.db.update_voice_last_disconnect(guild_id, channel_id)
+            await self.db.temporary_rooms.set_expiry(guild_id, channel_id)
             return
         try:
             await channel.delete(reason="Temporary room expired after inactivity")
         except discord.NotFound:
             pass
-        await self.db.delete_voice_channel(guild_id, lobby_id, channel_id)
+        await self.db.temporary_rooms.delete(guild_id, lobby_id, channel_id)
         log.info("Room deleted guild_id=%s channel_id=%s owner_id=%s", guild_id, channel_id, owner_id)
 
     @tasks.loop(seconds=CHECK_INTERVAL)
@@ -275,7 +275,7 @@ class VoiceChannels(commands.Cog):
         if not self.bot.is_ready():
             return
         try:
-            async for row in self.db.iterate_voice_rows():
+            async for row in self.db.temporary_rooms.iterate():
                 try:
                     await self.prune_row(row)
                 except Exception:

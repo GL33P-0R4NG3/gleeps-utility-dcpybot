@@ -15,7 +15,7 @@ import discord
 from discord.ext import commands
 from discord.ext.commands.view import StringView
 
-from data.db_helper import DBHelper
+from data.database import Database
 from data.sql_runner import execute_sql, run_sql
 from rooms.commands import DeleteRoomView, RoomCommands
 from rooms.permissions import can_manage_room, visibility_overwrites
@@ -152,11 +152,11 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.db = DBHelper(str(Path(self.temp.name) / "test.db"))
+        self.db = Database(str(Path(self.temp.name) / "test.db"))
         await self.db.init()
-        await self.db.get_settings_guild(1)
-        await self.db.set_lobby(1, 2)
-        await self.db.set_voice_channel(
+        await self.db.guilds.get_settings(1)
+        await self.db.lobbies.save(1, 2)
+        await self.db.temporary_rooms.save(
             channel_id=20, guild_id=1, lobby_id=2, owner_id=10, channel_name="room"
         )
 
@@ -168,14 +168,14 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.db.path, "UPDATE voice_channels SET channel_name='new' WHERE channel_id=20"
         )
         self.assertEqual(result.changes, 1)
-        self.assertEqual((await self.db.get_voice_channel(1, 20))["channel_name"], "new")
+        self.assertEqual((await self.db.temporary_rooms.get(1, 20))["channel_name"], "new")
         with closing(sqlite3.connect(Path(self.temp.name) / result.backup)) as backup:
             self.assertEqual(backup.execute("SELECT channel_name FROM voice_channels").fetchone()[0], "room")
 
     async def test_sql_failure_is_atomic(self):
         with self.assertRaises(sqlite3.IntegrityError):
             await execute_sql(self.db.path, "UPDATE voice_channels SET lobby_id=999")
-        self.assertEqual((await self.db.get_voice_channel(1, 20))["lobby_id"], 2)
+        self.assertEqual((await self.db.temporary_rooms.get(1, 20))["lobby_id"], 2)
 
     async def test_sql_cte_delete_and_schema_queries(self):
         result = await execute_sql(self.db.path, "PRAGMA table_info(semi_rooms)")
@@ -186,7 +186,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.changes, 1)
         self.assertIsNotNone(result.backup)
-        self.assertIsNone(await self.db.get_voice_channel(1, 20))
+        self.assertIsNone(await self.db.temporary_rooms.get(1, 20))
 
     async def test_sql_rejects_external_files_and_multiple_statements(self):
         for statement in (
@@ -198,7 +198,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(statement=statement), self.assertRaises(sqlite3.Error):
                 await execute_sql(self.db.path, statement)
-        self.assertIsNotNone(await self.db.get_voice_channel(1, 20))
+        self.assertIsNotNone(await self.db.temporary_rooms.get(1, 20))
 
     async def test_sql_time_and_result_limits(self):
         result = await execute_sql(
@@ -216,25 +216,25 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_semi_room_uniqueness_and_roundtrip(self):
-        await self.db.set_semi_room(1, 21, 10, 30, True)
+        await self.db.private_rooms.save(1, 21, 10, 30, True)
         with self.assertRaises(sqlite3.IntegrityError):
-            await self.db.set_semi_room(1, 22, 10, 31, False)
-        await self.db.update_semi_state(21, hidden=False, expires_at=123)
-        row = await self.db.get_semi_room(1, 21)
+            await self.db.private_rooms.save(1, 22, 10, 31, False)
+        await self.db.private_rooms.update_state(21, hidden=False, expires_at=123)
+        row = await self.db.private_rooms.get(1, 21)
         self.assertEqual(row["expires_at"], 123)
         self.assertEqual(row["hidden"], 0)
         # Temporary and semi-temporary quotas are separate.
-        self.assertEqual(len(await self.db.get_member_voice_channels(1, 10)), 1)
-        await self.db.delete_semi_room(1, 21)
-        self.assertEqual(await self.db.list_semi_rooms(), [])
+        self.assertEqual(len(await self.db.temporary_rooms.list_by_owner(1, 10)), 1)
+        await self.db.private_rooms.delete(1, 21)
+        self.assertEqual(await self.db.private_rooms.list(), [])
 
     async def test_native_delete_releases_slot_immediately(self):
         bot = Mock()
-        bot.db.list_room_openers = AsyncMock(return_value=set())
-        bot.db.replace_room_openers = AsyncMock()
+        bot.db.private_rooms.list_openers = AsyncMock(return_value=set())
+        bot.db.private_rooms.replace_openers = AsyncMock()
         channel = Mock(id=20, guild=Mock(id=1))
         await VoiceChannels(bot, self.db).on_guild_channel_delete(channel)
-        self.assertEqual(await self.db.get_member_voice_channels(1, 10), [])
+        self.assertEqual(await self.db.temporary_rooms.list_by_owner(1, 10), [])
 
     async def test_offline_deleted_room_is_removed_before_limit_check(self):
         guild = Mock(id=1, bitrate_limit=64000)
@@ -247,12 +247,12 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         new_channel = Mock(id=21, send=AsyncMock())
         guild.create_voice_channel = AsyncMock(return_value=new_channel)
         await VoiceChannels(Mock(), self.db).create_room(member, lobby)
-        self.assertIsNone(await self.db.get_voice_channel(1, 20))
-        self.assertIsNotNone(await self.db.get_voice_channel(1, 21))
+        self.assertIsNone(await self.db.temporary_rooms.get(1, 20))
+        self.assertIsNotNone(await self.db.temporary_rooms.get(1, 21))
         lobby.send.assert_not_awaited()
 
     async def test_limit_applies_across_lobbies(self):
-        await self.db.set_lobby(1, 3)
+        await self.db.lobbies.save(1, 3)
         guild = Mock(id=1)
         member = Mock(id=10, guild=guild)
         lobby = Mock(id=3, send=AsyncMock())
@@ -277,8 +277,8 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_creation_requires_gate_role_on_lobby_and_command_paths(self):
         service, guild, member, _channel, _access = self.semi_creation_fixture()
         member.roles = []
-        await self.db.update_lobby_setting(1, 2, "RoomMode", "semi")
-        await self.db.update_lobby_setting(1, 2, "GateRoleID", 99)
+        await self.db.lobbies.update_setting(1, 2, "RoomMode", "semi")
+        await self.db.lobbies.update_setting(1, 2, "GateRoleID", 99)
         lobby = Mock(id=2)
         member.voice = SimpleNamespace(channel=lobby)
         self.assertIsNone(await service.create_room(member, None, "Private room", source_lobby=lobby))
@@ -300,8 +300,8 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         member.roles = [Mock(id=99)]
         member.bot = False
         member.display_name = "Owner"
-        await self.db.update_lobby_setting(1, 2, "RoomMode", "semi")
-        await self.db.update_lobby_setting(1, 2, "AccessRoleID", 99)
+        await self.db.lobbies.update_setting(1, 2, "RoomMode", "semi")
+        await self.db.lobbies.update_setting(1, 2, "AccessRoleID", 99)
         lobby = Mock(id=2)
         service.create_room = AsyncMock()
         await service.on_voice_state_update(
@@ -317,11 +317,11 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         member.move_to = AsyncMock()
         await service.create_room(member, None, "Private room", source_lobby=lobby)
         member.move_to.assert_awaited_once_with(channel, reason="Moving to newly created private room")
-        self.assertIsNotNone(await self.db.get_semi_room(1, 21))
+        self.assertIsNotNone(await self.db.private_rooms.get(1, 21))
 
     async def test_existing_owner_forced_into_lobby_is_noop(self):
         service, guild, member, channel, _role = self.semi_creation_fixture()
-        await self.db.set_semi_room(1, 21, 10, 30, True)
+        await self.db.private_rooms.save(1, 21, 10, 30, True)
         member.move_to = AsyncMock()
         result = await service.create_room(member, None, "Private room", source_lobby=Mock())
         self.assertIsNone(result)
@@ -339,11 +339,11 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await service.create_room(member, None, "Private room", source_lobby=lobby)
         channel.delete.assert_awaited_once()
         role.delete.assert_not_awaited()
-        self.assertIsNone(await self.db.get_semi_room(1, 21))
+        self.assertIsNone(await self.db.private_rooms.get(1, 21))
 
     async def test_lobby_lock_restores_previous_connect_after_restart(self):
-        await self.db.update_lobby_setting(1, 2, "RoomMode", "semi")
-        await self.db.set_semi_room(1, 21, 10, 30, True)
+        await self.db.lobbies.update_setting(1, 2, "RoomMode", "semi")
+        await self.db.private_rooms.save(1, 21, 10, 30, True)
         guild = Mock(id=1, unavailable=False)
         member = Mock(id=10)
         guild.get_member.return_value = member
@@ -366,15 +366,15 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         await SemiRooms(Mock(), self.db).sync_lobby_locks(guild)
         self.assertFalse(state[0].connect)
         self.assertFalse(state[0].speak)
-        self.assertEqual((await self.db.list_lobby_locks(1))[0]["previous_connect"], 1)
-        await self.db.delete_semi_room(1, 21)
+        self.assertEqual((await self.db.lobbies.list_locks(1))[0]["previous_connect"], 1)
+        await self.db.private_rooms.delete(1, 21)
         await SemiRooms(Mock(), self.db).sync_lobby_locks(guild)
         self.assertTrue(state[0].connect)
         self.assertFalse(state[0].speak)
-        self.assertEqual(await self.db.list_lobby_locks(1), [])
+        self.assertEqual(await self.db.lobbies.list_locks(1), [])
 
     async def test_temporary_handler_ignores_semi_lobby(self):
-        await self.db.update_lobby_setting(1, 2, "RoomMode", "semi")
+        await self.db.lobbies.update_setting(1, 2, "RoomMode", "semi")
         guild = Mock(id=1, create_voice_channel=AsyncMock())
         await VoiceChannels(Mock(), self.db).create_room(Mock(id=10, guild=guild), Mock(id=2))
         guild.create_voice_channel.assert_not_awaited()
@@ -387,7 +387,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         overwrites = guild.create_voice_channel.await_args.kwargs["overwrites"]
         self.assertEqual(set(overwrites), {guild.default_role, guild.me, member})
         self.assertFalse(overwrites[guild.default_role].connect)
-        row = await self.db.get_semi_room(1, 21)
+        row = await self.db.private_rooms.get(1, 21)
         self.assertEqual(row["hidden"], 1)
         self.assertEqual(row["created_role"], 0)
         self.assertIsNone(row["role_id"])
@@ -403,12 +403,12 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         channel.send.side_effect = discord_error(discord.Forbidden)
         with self.assertLogs("rooms.private", level="WARNING"):
             await service.create_room(member, None, "Private room")
-        self.assertIsNotNone(await self.db.get_semi_room(1, 21))
+        self.assertIsNotNone(await self.db.private_rooms.get(1, 21))
         channel.delete.assert_not_awaited()
         role.delete.assert_not_awaited()
 
     async def test_legacy_room_role_migration_preserves_rows(self):
-        await self.db.set_semi_room(1, 21, 10, 30, True)
+        await self.db.private_rooms.save(1, 21, 10, 30, True)
         with closing(sqlite3.connect(self.db.path)) as conn, conn:
             sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='semi_rooms'").fetchone()[0]
             rows = conn.execute("SELECT * FROM semi_rooms").fetchall()
@@ -416,18 +416,18 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
             conn.execute(sql.replace("role_id INTEGER,", "role_id INTEGER NOT NULL,"))
             conn.executemany("INSERT INTO semi_rooms VALUES (?,?,?,?,?,?,?)", rows)
         await self.db.init()
-        row = await self.db.get_semi_room(1, 21)
+        row = await self.db.private_rooms.get(1, 21)
         self.assertEqual(row["role_id"], 30)
-        await self.db.set_semi_room(1, 22, 11)
-        self.assertIsNone((await self.db.get_semi_room(1, 22))["role_id"])
+        await self.db.private_rooms.save(1, 22, 11)
+        self.assertIsNone((await self.db.private_rooms.get(1, 22))["role_id"])
         self.assertTrue(list(Path(self.temp.name).glob("*.backup-*.db")))
 
     async def test_confirmed_deletion_clears_saved_preset_after_event(self):
-        await self.db.set_settings_user(1, 2, 10, {"channel_name": "old saved name"})
+        await self.db.temporary_rooms.save_user_settings(1, 2, 10, {"channel_name": "old saved name"})
         channel, member, _, _, _ = permission_fixture()
 
         async def native_event(**kwargs):
-            await self.db.delete_voice_channel(1, 2, 20)
+            await self.db.temporary_rooms.delete(1, 2, 20)
 
         channel.delete = AsyncMock(side_effect=native_event)
         guild = channel.guild
@@ -439,8 +439,8 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         interaction = Mock(user=member, response=Mock(defer=AsyncMock()), followup=Mock(send=AsyncMock()))
         await view.confirm.callback(interaction)
         channel.delete.assert_awaited_once()
-        self.assertIsNone(await self.db.get_voice_channel(1, 20))
-        self.assertIsNone(await self.db.get_settings_user(1, 2, 10))
+        self.assertIsNone(await self.db.temporary_rooms.get(1, 20))
+        self.assertIsNone(await self.db.temporary_rooms.get_user_settings(1, 2, 10))
         self.assertTrue(view.used)
 
 
@@ -454,17 +454,17 @@ class SemiRoomLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.bot = Mock()
         self.bot.get_guild.return_value = self.channel.guild
         self.db = Mock()
-        self.db.list_room_openers = AsyncMock(return_value=set())
-        self.db.replace_room_openers = AsyncMock()
+        self.db.private_rooms.list_openers = AsyncMock(return_value=set())
+        self.db.private_rooms.replace_openers = AsyncMock()
         self.row = dict(guild_id=1, channel_id=20, owner_id=10, role_id=2, hidden=0, expires_at=None)
-        self.db.get_semi_room = AsyncMock(side_effect=lambda *args: dict(self.row))
-        self.db.update_semi_state = AsyncMock()
-        self.db.delete_semi_room = AsyncMock()
+        self.db.private_rooms.get = AsyncMock(side_effect=lambda *args: dict(self.row))
+        self.db.private_rooms.update_state = AsyncMock()
+        self.db.private_rooms.delete = AsyncMock()
         self.service = SemiRooms(self.bot, self.db)
 
     async def test_empty_room_gets_timer_not_deleted(self):
         await self.service.reconcile_room(self.row)
-        values = self.db.update_semi_state.await_args.kwargs
+        values = self.db.private_rooms.update_state.await_args.kwargs
         self.assertAlmostEqual(values["expires_at"], int(time.time()) + 300, delta=2)
         self.assertFalse(values["hidden"])
         self.channel.delete.assert_not_awaited()
@@ -478,7 +478,7 @@ class SemiRoomLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.row["expires_at"] = 1
         await self.service.reconcile_room(self.row)
         bot_member.move_to.assert_awaited_once_with(None, reason="Private room is idle")
-        self.db.update_semi_state.assert_awaited_with(20, hidden=True, expires_at=None)
+        self.db.private_rooms.update_state.assert_awaited_with(20, hidden=True, expires_at=None)
 
     async def test_expired_room_hides_and_preserves_connect(self):
         self.row["expires_at"] = int(time.time()) - 1
@@ -486,7 +486,7 @@ class SemiRoomLifecycleTests(unittest.IsolatedAsyncioTestCase):
         overwrites = self.channel.edit.await_args.kwargs["overwrites"]
         self.assertFalse(overwrites[self.channel.guild.default_role].view_channel)
         self.assertFalse(overwrites[self.channel.guild.default_role].connect)
-        self.db.update_semi_state.assert_awaited_once_with(20, hidden=True, expires_at=None)
+        self.db.private_rooms.update_state.assert_awaited_once_with(20, hidden=True, expires_at=None)
         self.channel.delete.assert_not_awaited()
 
     async def test_join_reveals_without_granting_connect(self):
@@ -496,34 +496,36 @@ class SemiRoomLifecycleTests(unittest.IsolatedAsyncioTestCase):
         overwrites = self.channel.edit.await_args.kwargs["overwrites"]
         self.assertTrue(overwrites[self.channel.guild.default_role].view_channel)
         self.assertFalse(overwrites[self.channel.guild.default_role].connect)
-        self.db.update_semi_state.assert_awaited_once_with(20, hidden=False, expires_at=None)
+        self.db.private_rooms.update_state.assert_awaited_once_with(20, hidden=False, expires_at=None)
 
     async def test_visibility_failure_keeps_retryable_state(self):
         self.row["expires_at"] = 1
         self.channel.edit.side_effect = discord_error(discord.Forbidden)
         with self.assertRaises(discord.Forbidden):
             await self.service.reconcile_room(self.row)
-        self.db.update_semi_state.assert_not_awaited()
-        self.db.delete_semi_room.assert_not_awaited()
+        self.db.private_rooms.update_state.assert_not_awaited()
+        self.db.private_rooms.delete.assert_not_awaited()
 
     async def test_old_deadline_is_shortened_to_five_minutes(self):
         self.row["expires_at"] = int(time.time()) + 850
         await self.service.reconcile_room(self.row)
         self.assertAlmostEqual(
-            self.db.update_semi_state.await_args.kwargs["expires_at"], int(time.time()) + 300, delta=2
+            self.db.private_rooms.update_state.await_args.kwargs["expires_at"],
+            int(time.time()) + 300,
+            delta=2,
         )
 
     async def test_native_room_delete_releases_lobby_lock(self):
         self.service.sync_lobby_locks = AsyncMock()
         await self.service.on_guild_channel_delete(self.channel)
-        self.db.delete_semi_room.assert_awaited_once_with(1, 20)
+        self.db.private_rooms.delete.assert_awaited_once_with(1, 20)
         self.service.sync_lobby_locks.assert_awaited_once_with(self.channel.guild)
 
     async def test_missing_semi_room_releases_slot(self):
         self.channel.guild.get_channel.return_value = None
         self.channel.guild.fetch_channel = AsyncMock(side_effect=discord_error())
         await self.service.reconcile_room(self.row)
-        self.db.delete_semi_room.assert_awaited_once_with(1, 20)
+        self.db.private_rooms.delete.assert_awaited_once_with(1, 20)
 
 
 class CommandTests(unittest.IsolatedAsyncioTestCase):
@@ -534,9 +536,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         row = {"owner_id": owner.id if owns else 9999, "channel_id": channel.id}
         db = Mock(
-            list_semi_rooms=AsyncMock(return_value=[row]),
-            get_semi_room=AsyncMock(return_value=row),
-            get_member_voice_channels=AsyncMock(return_value=[]),
+            private_rooms=Mock(list=AsyncMock(return_value=[row]), get=AsyncMock(return_value=row)),
+            temporary_rooms=Mock(list_by_owner=AsyncMock(return_value=[])),
         )
         bot = Mock(db=db)
         bot.get_cog.return_value = SemiRooms(bot, db)
@@ -561,7 +562,9 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fix_both_room_types_asks_before_changing(self):
         cog, ctx, channel = self.fix_fixture()
-        cog.bot.db.get_member_voice_channels.return_value = [{"owner_id": ctx.author.id, "channel_id": 21}]
+        cog.bot.db.temporary_rooms.list_by_owner.return_value = [
+            {"owner_id": ctx.author.id, "channel_id": 21}
+        ]
         await cog.fix.callback(cog, ctx)
         text = ctx.reply.await_args.args[0]
         self.assertIn("**Private**: <#20>", text)
@@ -572,7 +575,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_fix_admin_without_channel_only_considers_own_rooms(self):
         cog, ctx, _channel = self.fix_fixture()
         ctx.author.guild_permissions.administrator = True
-        cog.bot.db.list_semi_rooms.return_value = [{"owner_id": 12345, "channel_id": 99}]
+        cog.bot.db.private_rooms.list.return_value = [{"owner_id": 12345, "channel_id": 99}]
         await cog.fix.callback(cog, ctx)
         self.assertIn("don't own a room", ctx.reply.await_args.args[0])
         ctx.guild.fetch_channel.assert_not_awaited()
@@ -580,10 +583,10 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_fix_only_temporary_room_is_automatic(self):
         cog, ctx, channel = self.fix_fixture()
         row = {"owner_id": ctx.author.id, "channel_id": channel.id}
-        cog.bot.db.list_semi_rooms.return_value = []
-        cog.bot.db.get_semi_room.return_value = None
-        cog.bot.db.get_member_voice_channels.return_value = [row]
-        cog.bot.db.get_voice_channel = AsyncMock(return_value=row)
+        cog.bot.db.private_rooms.list.return_value = []
+        cog.bot.db.private_rooms.get.return_value = None
+        cog.bot.db.temporary_rooms.list_by_owner.return_value = [row]
+        cog.bot.db.temporary_rooms.get = AsyncMock(return_value=row)
         await cog.fix.callback(cog, ctx)
         channel.set_permissions.assert_awaited_once()
 
@@ -609,25 +612,25 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         converter = AccessRoleConverter()
         self.assertIs(await converter.convert(ctx, "everyone"), ctx.guild.default_role)
         self.assertIs(await converter.convert(ctx, "@everyone"), ctx.guild.default_role)
-        ctx.bot.db.get_lobby = AsyncMock(return_value={"settings_json": {}})
-        ctx.bot.db.list_lobbies = AsyncMock(return_value=[])
+        ctx.bot.db.lobbies.get = AsyncMock(return_value={"settings_json": {}})
+        ctx.bot.db.lobbies.list = AsyncMock(return_value=[])
         ctx.bot.get_cog.return_value.lock.return_value = asyncio.Lock()
         ctx.bot.get_cog.return_value.lobby.prepare_lobby = AsyncMock(
             return_value=Mock(id=40, mention="#lobby")
         )
         ctx.bot.get_cog.return_value.lobby.usage_message = AsyncMock()
         ctx.bot.get_cog.return_value.lobby.validate_configuration = AsyncMock()
-        ctx.bot.db.set_lobby = AsyncMock()
+        ctx.bot.db.lobbies.save = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         ctx.reply = AsyncMock()
         channel = Mock(id=20)
         with patch("bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "temp", channel, ctx.guild.default_role)
-        self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["RoomMode"], "temporary")
+        self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["RoomMode"], "temporary")
         ctx.guild.default_role.is_default.return_value = True
         with patch("bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", channel, ctx.guild.default_role)
-        self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["GateRoleID"], ctx.guild.default_role.id)
+        self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["GateRoleID"], ctx.guild.default_role.id)
 
     async def test_setlobby_without_role_preserves_existing_gate_without_creating_roles(self):
         from bot import set_lobby
@@ -637,19 +640,19 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx = Mock(reply=AsyncMock())
         ctx.guild.get_role.return_value = role
         ctx.guild.create_role = AsyncMock()
-        ctx.bot.db.get_lobby = AsyncMock(return_value={"settings_json": {"GateRoleID": 99}})
-        ctx.bot.db.list_lobbies = AsyncMock(return_value=[])
+        ctx.bot.db.lobbies.get = AsyncMock(return_value={"settings_json": {"GateRoleID": 99}})
+        ctx.bot.db.lobbies.list = AsyncMock(return_value=[])
         ctx.bot.get_cog.return_value.lock.return_value = asyncio.Lock()
         ctx.bot.get_cog.return_value.lobby.prepare_lobby = AsyncMock(
             return_value=Mock(id=40, mention="#lobby")
         )
         ctx.bot.get_cog.return_value.lobby.usage_message = AsyncMock()
         ctx.bot.get_cog.return_value.lobby.validate_configuration = AsyncMock()
-        ctx.bot.db.set_lobby = AsyncMock()
+        ctx.bot.db.lobbies.save = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         with patch("bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", Mock(id=20))
-        self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["GateRoleID"], 99)
+        self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["GateRoleID"], 99)
         ctx.guild.create_role.assert_not_awaited()
 
     async def test_semi_parser_treats_whole_input_as_name(self):
@@ -686,8 +689,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         service = SemiRooms(Mock(), Mock())
         bot = Mock()
-        bot.db.list_room_openers = AsyncMock(return_value=set())
-        bot.db.replace_room_openers = AsyncMock()
+        bot.db.private_rooms.list_openers = AsyncMock(return_value=set())
+        bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = service
         cog = RoomCommands(bot)
         cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
@@ -710,8 +713,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         channel.edit = AsyncMock()
         bot = Mock()
-        bot.db.list_room_openers = AsyncMock(return_value=set())
-        bot.db.replace_room_openers = AsyncMock()
+        bot.db.private_rooms.list_openers = AsyncMock(return_value=set())
+        bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = SemiRooms(bot, Mock())
         cog = RoomCommands(bot)
         cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
@@ -732,8 +735,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         channel.edit = AsyncMock()
         bot = Mock()
-        bot.db.list_room_openers = AsyncMock(return_value=set())
-        bot.db.replace_room_openers = AsyncMock()
+        bot.db.private_rooms.list_openers = AsyncMock(return_value=set())
+        bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = SemiRooms(bot, Mock())
         cog = RoomCommands(bot)
         cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
@@ -763,8 +766,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             manage_channels=True, manage_permissions=True, connect=True
         )
         bot = Mock()
-        bot.db.list_room_openers = AsyncMock(return_value=set())
-        bot.db.replace_room_openers = AsyncMock()
+        bot.db.private_rooms.list_openers = AsyncMock(return_value=set())
+        bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = SemiRooms(bot, Mock())
         cog = RoomCommands(bot)
         cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))

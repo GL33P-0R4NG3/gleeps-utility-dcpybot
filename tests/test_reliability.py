@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 
 import discord
 
-from data.db_helper import DBHelper
+from data.database import Database
 from rooms.temporary import DELETE_DELAY, VoiceChannels
 
 
@@ -26,48 +26,48 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "test.db"
-        self.db = DBHelper(str(self.path))
+        self.db = Database(str(self.path))
         await self.db.init()
-        await self.db.get_settings_guild(1)
-        await self.db.set_lobby(1, 2)
+        await self.db.guilds.get_settings(1)
+        await self.db.lobbies.save(1, 2)
 
     async def test_defaults_and_json_types(self):
-        self.assertEqual((await self.db.get_lobby(1, 2))["settings_json"]["MaxVoiceChannels"], 1)
+        self.assertEqual((await self.db.lobbies.get(1, 2))["settings_json"]["MaxVoiceChannels"], 1)
         for key, value in (
             ("MaxVoiceChannels", 3),
             ("enabled", True),
             ("NameDefaults", {"general": "Test"}),
             ("label", "hello"),
         ):
-            await self.db.update_lobby_setting(1, 2, key, value)
-            self.assertEqual((await self.db.get_settings_lobby(1, 2))[key], value)
+            await self.db.lobbies.update_setting(1, 2, key, value)
+            self.assertEqual((await self.db.lobbies.get_settings(1, 2))[key], value)
 
     async def test_foreign_keys_and_cascade(self):
         with self.assertRaises(sqlite3.IntegrityError):
-            await self.db.set_settings_user(1, 999, 3, {})
-        await self.db.set_settings_user(1, 2, 3, {"channel_name": "saved"})
-        await self.db.delete_lobby(1, 2)
-        self.assertIsNone(await self.db.get_settings_user(1, 2, 3))
+            await self.db.temporary_rooms.save_user_settings(1, 999, 3, {})
+        await self.db.temporary_rooms.save_user_settings(1, 2, 3, {"channel_name": "saved"})
+        await self.db.lobbies.delete(1, 2)
+        self.assertIsNone(await self.db.temporary_rooms.get_user_settings(1, 2, 3))
 
     async def test_snapshot_does_not_lock_writes(self):
         for channel_id in range(100, 170):
-            await self.db.set_voice_channel(
+            await self.db.temporary_rooms.save(
                 channel_id=channel_id, guild_id=1, lobby_id=2, owner_id=3, channel_name="room"
             )
-        async for row in self.db.iterate_voice_rows():
-            await self.db.delete_voice_channel(1, 2, row[1])
-        self.assertEqual(await self.db.get_count_voice_channels(1, 2), 0)
+        async for row in self.db.temporary_rooms.iterate():
+            await self.db.temporary_rooms.delete(1, 2, row[1])
+        self.assertEqual(await self.db.temporary_rooms.count(1, 2), 0)
 
     async def test_legacy_migration_preserves_data_and_backs_up(self):
         await self.make_legacy()
         await self.db.init()
-        self.assertEqual((await self.db.get_settings_user(1, 2, 3))["name"], "saved")
-        self.assertEqual((await self.db.get_voice_channel(1, 4))["channel_name"], "room")
+        self.assertEqual((await self.db.temporary_rooms.get_user_settings(1, 2, 3))["name"], "saved")
+        self.assertEqual((await self.db.temporary_rooms.get(1, 4))["channel_name"], "room")
         self.assertEqual(len(list(Path(self.temp.name).glob("*.backup-*.db"))), 1)
         await self.db.init()  # Idempotent; no second backup needed.
         self.assertEqual(len(list(Path(self.temp.name).glob("*.backup-*.db"))), 1)
-        await self.db.delete_lobby(1, 2)
-        self.assertIsNone(await self.db.get_voice_channel(1, 4))
+        await self.db.lobbies.delete(1, 2)
+        self.assertIsNone(await self.db.temporary_rooms.get(1, 4))
 
     async def make_legacy(self):
         # Recreate the old child definitions, including its single-column lobby FK.
@@ -121,14 +121,11 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
 class VoiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = Mock()
-        for method in (
-            "update_voice_last_disconnect",
-            "delete_voice_channel",
-            "set_settings_user",
-            "set_voice_channel",
-        ):
-            setattr(self.db, method, AsyncMock())
-        self.db.get_settings_lobby = AsyncMock(return_value={"NameDefaults": {"general": "Room %randnum%"}})
+        self.db.temporary_rooms.set_expiry = AsyncMock()
+        self.db.temporary_rooms.delete = AsyncMock()
+        self.db.temporary_rooms.save_user_settings = AsyncMock()
+        self.db.temporary_rooms.save = AsyncMock()
+        self.db.lobbies.get_settings = AsyncMock(return_value={"NameDefaults": {"general": "Room %randnum%"}})
         self.channel = Mock(spec=discord.VoiceChannel)
         self.channel.id = 4
         self.channel.name = "room"
@@ -149,39 +146,39 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         self.channel.delete.side_effect = http_error()
         with self.assertRaises(discord.Forbidden):
             await self.service.prune_row(self.row)
-        self.db.delete_voice_channel.assert_not_awaited()
+        self.db.temporary_rooms.delete.assert_not_awaited()
 
     async def test_save_failure_retains_room(self):
-        self.db.set_settings_user.side_effect = sqlite3.OperationalError("locked")
+        self.db.temporary_rooms.save_user_settings.side_effect = sqlite3.OperationalError("locked")
         with self.assertRaises(sqlite3.OperationalError):
             await self.service.prune_row(self.row)
         self.channel.delete.assert_not_awaited()
-        self.db.delete_voice_channel.assert_not_awaited()
+        self.db.temporary_rooms.delete.assert_not_awaited()
 
     async def test_missing_channel_removes_record(self):
         self.guild.get_channel.return_value = None
         self.guild.fetch_channel.side_effect = http_error(discord.NotFound)
         await self.service.prune_row(self.row)
-        self.db.delete_voice_channel.assert_awaited_once_with(1, 2, 4)
+        self.db.temporary_rooms.delete.assert_awaited_once_with(1, 2, 4)
 
     async def test_missing_expiry_gets_grace_period(self):
         row = (*self.row[:6], None, *self.row[7:])
         await self.service.prune_row(row)
-        args = self.db.update_voice_last_disconnect.await_args.args
+        args = self.db.temporary_rooms.set_expiry.await_args.args
         self.assertAlmostEqual(args[2], int(time.time()) + DELETE_DELAY, delta=2)
         self.channel.delete.assert_not_awaited()
 
     async def test_occupied_room_clears_expiry(self):
         self.channel.voice_states = {3: object()}
         await self.service.prune_row(self.row)
-        self.db.update_voice_last_disconnect.assert_awaited_once_with(1, 4)
+        self.db.temporary_rooms.set_expiry.assert_awaited_once_with(1, 4)
         self.channel.delete.assert_not_awaited()
 
     async def test_join_during_save_prevents_deletion(self):
         async def join(*args):
             self.channel.voice_states = {3: object()}
 
-        self.db.set_settings_user.side_effect = join
+        self.db.temporary_rooms.save_user_settings.side_effect = join
         await self.service.prune_row(self.row)
         self.channel.delete.assert_not_awaited()
 
@@ -190,7 +187,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
             yield self.row
             yield (*self.row[:1], 5, *self.row[2:])
 
-        self.db.iterate_voice_rows = rows
+        self.db.temporary_rooms.iterate = rows
         self.service.prune_row = AsyncMock(side_effect=[RuntimeError("bad room"), None])
         with self.assertLogs("rooms.temporary", level="ERROR"):
             await self.service.prune_expired()
@@ -198,16 +195,16 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bot_departure_schedules_cleanup(self):
         member = Mock(bot=True, guild=self.guild)
-        self.db.get_voice_channel = AsyncMock(return_value={"channel_id": 4})
+        self.db.temporary_rooms.get = AsyncMock(return_value={"channel_id": 4})
         await self.service.on_voice_state_update(
             member, SimpleNamespace(channel=self.channel), SimpleNamespace(channel=None)
         )
-        self.db.update_voice_last_disconnect.assert_awaited_once()
+        self.db.temporary_rooms.set_expiry.assert_awaited_once()
 
     async def test_overlapping_events_do_not_create_twice(self):
         member, lobby = self.prepare_creation()
         member.bot = False
-        self.db.get_voice_channel = AsyncMock(return_value=None)
+        self.db.temporary_rooms.get = AsyncMock(return_value=None)
         calls = []
 
         async def create(who, where):
@@ -230,11 +227,11 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         member.voice = SimpleNamespace(channel=lobby)
         member.move_to = AsyncMock()
         self.guild.create_voice_channel = AsyncMock(return_value=self.channel)
-        self.db.get_lobby = AsyncMock(
+        self.db.lobbies.get = AsyncMock(
             return_value={"settings_json": {"MaxVoiceChannels": 1, "NameDefaults": {"general": "room"}}}
         )
-        self.db.get_member_voice_channels = AsyncMock(return_value=[])
-        self.db.get_settings_user = AsyncMock(return_value=None)
+        self.db.temporary_rooms.list_by_owner = AsyncMock(return_value=[])
+        self.db.temporary_rooms.get_user_settings = AsyncMock(return_value=None)
         return member, lobby
 
     async def test_move_failure_rolls_back(self):
@@ -243,7 +240,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(discord.Forbidden):
             await self.service.create_room(member, lobby)
         self.channel.delete.assert_awaited_once()
-        self.db.delete_voice_channel.assert_awaited_once_with(1, 2, 4)
+        self.db.temporary_rooms.delete.assert_awaited_once_with(1, 2, 4)
 
     async def test_failed_rollback_keeps_record(self):
         member, lobby = self.prepare_creation()
@@ -252,7 +249,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("rooms.temporary", level="ERROR"):
             with self.assertRaises(discord.Forbidden):
                 await self.service.create_room(member, lobby)
-        self.db.delete_voice_channel.assert_not_awaited()
+        self.db.temporary_rooms.delete.assert_not_awaited()
 
     async def test_welcome_failure_does_not_rollback(self):
         member, lobby = self.prepare_creation()

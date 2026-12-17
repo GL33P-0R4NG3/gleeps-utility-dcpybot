@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 
 import discord
 
-from data.db_helper import DBHelper
+from data.database import Database
 from rooms.commands import RoomCommands
 from rooms.help import RoomHelpView
 from rooms.private import SemiRooms
@@ -19,10 +19,10 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.db = DBHelper(str(Path(self.temp.name) / "rooms.db"))
+        self.db = Database(str(Path(self.temp.name) / "rooms.db"))
         await self.db.init()
-        await self.db.get_settings_guild(1)
-        await self.db.set_semi_room(1, 20, 10)
+        await self.db.guilds.get_settings(1)
+        await self.db.private_rooms.save(1, 20, 10)
         self.channel, self.owner, self.manager, self.guest, _ = permission_fixture()
         self.guest.voice = None
         self.channel.voice_states = {}
@@ -53,8 +53,8 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(flags.view_channel)
         self.assertIsNone(flags.manage_channels)
         self.assertIsNone(flags.manage_permissions)
-        self.assertEqual(await self.db.list_room_openers(1, 20), {self.guest.id})
-        restarted = SemiRooms(self.bot, DBHelper(self.db.path))
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), {self.guest.id})
+        restarted = SemiRooms(self.bot, Database(self.db.path))
         await restarted.set_visibility(self.channel, self.owner.id, hidden=True)
         self.assertTrue(self.channel.overwrites[self.guest].view_channel)
         self.assertEqual(set(self.channel.overwrites), original)
@@ -67,11 +67,11 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.channel.overwrites[self.guest].manage_channels)
         self.assertFalse(self.channel.overwrites[self.guest].move_members)
         self.assertTrue(self.channel.overwrites[self.guest].view_channel)
-        self.assertIn(self.guest.id, await self.db.list_room_openers(1, 20))
+        self.assertIn(self.guest.id, await self.db.private_rooms.list_openers(1, 20))
         await self.change(opener=True, enabled=False)
         self.assertFalse(self.channel.overwrites[self.guest].view_channel)
         self.assertTrue(self.channel.overwrites[self.guest].connect)
-        self.assertEqual(await self.db.list_room_openers(1, 20), set())
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), set())
         await self.change(enabled=False)
         self.assertFalse(self.channel.overwrites[self.guest].connect)
 
@@ -80,7 +80,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.channel.edit.reset_mock()
         await self.change([self.manager, self.guest], opener=True, enabled=False)
         self.channel.edit.assert_awaited_once()
-        self.assertEqual(await self.db.list_room_openers(1, 20), set())
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), set())
         self.assertIn("Remove their manager permission first", self.ctx.reply.await_args.args[0])
         self.assertIn(f"<@{self.manager.id}>", self.ctx.reply.await_args.args[0])
         self.channel.edit.reset_mock()
@@ -90,7 +90,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
     async def test_user_remove_clears_opener_and_manager(self):
         await self.change(management=True, enabled=True)
         await self.change(enabled=False)
-        self.assertEqual(await self.db.list_room_openers(1, 20), set())
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), set())
         flags = self.channel.overwrites[self.guest]
         self.assertFalse(flags.connect)
         self.assertFalse(flags.manage_channels)
@@ -100,12 +100,12 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.channel.edit.side_effect = discord_error(discord.Forbidden)
         with self.assertRaises(discord.Forbidden):
             await self.change(opener=True, enabled=True)
-        self.assertEqual(await self.db.list_room_openers(1, 20), set())
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), set())
 
     async def test_room_deletion_clears_opener_records(self):
         await self.change(opener=True, enabled=True)
-        await self.db.delete_semi_room(1, 20)
-        self.assertEqual(await self.db.list_room_openers(1, 20), set())
+        await self.db.private_rooms.delete(1, 20)
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), set())
 
     async def test_guest_cannot_grant_opener_access(self):
         self.ctx.author = self.guest
@@ -114,7 +114,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(commands.CheckFailure):
             await self.change(opener=True, enabled=True)
         self.channel.edit.assert_not_awaited()
-        self.assertEqual(await self.db.list_room_openers(1, 20), set())
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), set())
 
     async def test_setup_help_fits_discord_message_limit(self):
         view = RoomHelpView()
@@ -166,7 +166,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
     async def test_role_opener_reveals_existing_member_overwrite_after_restart(self):
         role = self.guest.roles[1]
         await self.change([role], opener=True, enabled=True)
-        restarted = SemiRooms(self.bot, DBHelper(self.db.path))
+        restarted = SemiRooms(self.bot, Database(self.db.path))
         await restarted.set_visibility(self.channel, self.owner.id, hidden=True)
         self.assertTrue(self.channel.overwrites[role].view_channel)
         self.assertTrue(self.channel.overwrites[self.guest].view_channel)
@@ -184,7 +184,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.channel.overwrites[role].connect)
         self.assertTrue(self.channel.overwrites[self.guest].connect)
         self.assertTrue(self.channel.overwrites[self.guest].view_channel)
-        self.assertEqual(await self.db.list_room_openers(1, 20), {self.guest.id})
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), {self.guest.id})
         self.guest.move_to.assert_not_awaited()
 
     async def test_role_manager_demotion_chain(self):
@@ -194,7 +194,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.channel.overwrites[role].manage_channels)
         self.assertIn("Remove their manager permission first", self.ctx.reply.await_args.args[0])
         await self.change([role], management=True, enabled=False)
-        self.assertIn(role.id, await self.db.list_room_openers(1, 20))
+        self.assertIn(role.id, await self.db.private_rooms.list_openers(1, 20))
         await self.change([role], opener=True, enabled=False)
         self.assertTrue(self.channel.overwrites[role].connect)
         self.assertFalse(self.channel.overwrites[role].view_channel)
@@ -217,7 +217,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.channel.permissions_for.return_value = discord.Permissions(connect=True)
         await self.change(enabled=False, remove_entry=True)
         self.assertNotIn(self.guest, self.channel.overwrites)
-        self.assertEqual(await self.db.list_room_openers(1, 20), set())
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), set())
         self.guest.move_to.assert_not_awaited()
         await self.service.set_visibility(self.channel, self.owner.id, hidden=True)
         self.assertNotIn(self.guest, self.channel.overwrites)
@@ -239,7 +239,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         await self.change([role], enabled=False, remove_entry=True)
         self.assertNotIn(role, self.channel.overwrites)
         self.assertTrue(self.channel.overwrites[self.guest].connect)
-        self.assertEqual(await self.db.list_room_openers(1, 20), {self.guest.id})
+        self.assertEqual(await self.db.private_rooms.list_openers(1, 20), {self.guest.id})
 
     async def test_manager_full_channel_permissions_and_demotion(self):
         from rooms.permissions import ROOM_MODERATION_PERMISSIONS, ROOM_PERMISSIONS

@@ -70,7 +70,7 @@ class RingRequest:
             button.disabled = True
         if self.message is not None:
             try:
-                await self.service.bot.db.schedule_ring_cleanup(
+                await self.service.bot.db.ringing.schedule_cleanup(
                     self.ctx.guild.id, self.room_id, self.message.id, int(time.time())
                 )
             except Exception:
@@ -110,7 +110,7 @@ class RingRequest:
                 try:
                     async with self.service.room_lock(self.room_id):
                         channel, manager = await self.manager(interaction)
-                        row = await self.service.bot.db.get_semi_room(self.ctx.guild.id, self.room_id)
+                        row = await self.service.bot.db.private_rooms.get(self.ctx.guild.id, self.room_id)
                         if row is None or row["owner_id"] == self.requester_id:
                             raise commands.CheckFailure("The room owner cannot be blocked.")
                         requester = await self.ctx.guild.fetch_member(self.requester_id)

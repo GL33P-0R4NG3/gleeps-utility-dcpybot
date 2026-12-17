@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 from discord.ext import commands
 
-from data.db_helper import DBHelper
+from data.database import Database
 from music.commands import Music
 from music.playback import MusicAudio, Request, Track, wait_for_voice_encryption
 from music.queue import Session, next_track
@@ -138,14 +138,14 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_role_is_persistent_and_guild_scoped(self):
         with tempfile.TemporaryDirectory() as tmp:
-            db = DBHelper(str(Path(tmp) / "test.db"))
+            db = Database(str(Path(tmp) / "test.db"))
             await db.init()
-            await db.set_settings_guild(1, {"custom": True})
-            await db.set_play_role(1, 123)
-            self.assertEqual((await db.get_settings_guild(1))["PlayRoleID"], 123)
-            self.assertIsNone((await db.get_settings_guild(2)).get("PlayRoleID"))
-            await db.set_play_role(1, None)
-            settings = await db.get_settings_guild(1)
+            await db.guilds.set_settings(1, {"custom": True})
+            await db.guilds.set_play_role(1, 123)
+            self.assertEqual((await db.guilds.get_settings(1))["PlayRoleID"], 123)
+            self.assertIsNone((await db.guilds.get_settings(2)).get("PlayRoleID"))
+            await db.guilds.set_play_role(1, None)
+            settings = await db.guilds.get_settings(1)
             self.assertTrue(settings["custom"])
             self.assertIsNone(settings["PlayRoleID"])
 
@@ -197,7 +197,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         ctx.author.guild_permissions.administrator = False
         ctx.bot.voice_activity = {}
         ctx.author.roles = []
-        ctx.bot.db.get_settings_guild = AsyncMock(return_value={"PlayRoleID": 42})
+        ctx.bot.db.guilds.get_settings = AsyncMock(return_value={"PlayRoleID": 42})
         ctx.guild.change_voice_state = AsyncMock()
         voice = ctx.guild.voice_client
         voice.channel = channel

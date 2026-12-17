@@ -50,7 +50,7 @@ class RoomRinging(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def cleanup_messages(self):
-        for guild_id, channel_id, message_id in await self.bot.db.due_ring_messages(int(time.time())):
+        for guild_id, channel_id, message_id in await self.bot.db.ringing.due_messages(int(time.time())):
             guild = self.bot.get_guild(guild_id)
             if guild is None or guild.unavailable:
                 continue
@@ -62,7 +62,7 @@ class RoomRinging(commands.Cog):
             except discord.HTTPException:
                 log.warning("Could not delete old ring message_id=%s; will retry", message_id)
                 continue
-            await self.bot.db.delete_ring_cleanup(message_id)
+            await self.bot.db.ringing.delete_cleanup(message_id)
 
     async def ring(self, ctx, channel):
         if channel.guild.id != ctx.guild.id:
@@ -96,7 +96,7 @@ class RoomRinging(commands.Cog):
             )
             self.pending[key] = request
             try:
-                row = await self.bot.db.get_semi_room(ctx.guild.id, channel.id)
+                row = await self.bot.db.private_rooms.get(ctx.guild.id, channel.id)
                 if row is None:
                     raise commands.BadArgument("That private room was removed. Please choose another room.")
                 occupants = [person for person in channel.members if not person.bot]
@@ -113,7 +113,7 @@ class RoomRinging(commands.Cog):
                         users=mentions[:80], roles=False, everyone=False
                     ),
                 )
-                await self.bot.db.schedule_ring_cleanup(
+                await self.bot.db.ringing.schedule_cleanup(
                     ctx.guild.id, channel.id, request.message.id, int(time.time()) + REQUEST_TIMEOUT + 10
                 )
                 # Keep mentions within Discord's message and allowed-mentions limits.
@@ -126,7 +126,7 @@ class RoomRinging(commands.Cog):
                         delete_after=REQUEST_TIMEOUT,
                         allowed_mentions=discord.AllowedMentions(users=batch, roles=False, everyone=False),
                     )
-                    await self.bot.db.schedule_ring_cleanup(
+                    await self.bot.db.ringing.schedule_cleanup(
                         ctx.guild.id, channel.id, notification.id, int(time.time()) + REQUEST_TIMEOUT
                     )
 
@@ -164,7 +164,7 @@ class RoomRinging(commands.Cog):
         if after.channel is None:
             return
         try:
-            rows = await self.bot.db.list_lobbies(member.guild.id)
+            rows = await self.bot.db.lobbies.list(member.guild.id)
             if not any(
                 row["settings_json"].get("RingLobbyID") == after.channel.id
                 and row["settings_json"]["RoomMode"] == "semi"
@@ -192,7 +192,7 @@ class RoomRinging(commands.Cog):
                 mention_author=False,
                 allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
             )
-            await self.bot.db.schedule_ring_cleanup(
+            await self.bot.db.ringing.schedule_cleanup(
                 member.guild.id, after.channel.id, message.id, int(time.time()) + 60
             )
         except discord.HTTPException:

@@ -10,7 +10,7 @@ async def check_responder(bot, guild, room_id, interaction):
     if interaction.guild_id != guild.id:
         raise commands.CheckFailure("This request belongs to another server.")
     channel = await guild.fetch_channel(room_id)
-    row = await bot.db.get_semi_room(guild.id, room_id)
+    row = await bot.db.private_rooms.get(guild.id, room_id)
     member = await guild.fetch_member(interaction.user.id)
     if row is None:
         raise commands.CheckFailure("This private room is no longer managed by the bot.")
@@ -27,7 +27,7 @@ async def check_responder(bot, guild, room_id, interaction):
 
 async def validate_visit(bot, member, room_id: int, *, expected_lobby: int | None = None):
     guild = member.guild
-    rows = await bot.db.list_lobbies(guild.id)
+    rows = await bot.db.lobbies.list(guild.id)
     private_lobbies = [row for row in rows if row["settings_json"]["RoomMode"] == "semi"]
     lobby_ids = {row["settings_json"].get("RingLobbyID") for row in private_lobbies}
     lobby_ids.discard(None)
@@ -38,7 +38,7 @@ async def validate_visit(bot, member, room_id: int, *, expected_lobby: int | Non
         raise commands.BadArgument("You left the waiting lobby. Ring again from the lobby when ready.")
     if room_id in lobby_ids or any(row["lobby_id"] == room_id for row in rows):
         raise commands.BadArgument("You cannot ring a lobby or a room-creation channel.")
-    row = await bot.db.get_semi_room(guild.id, room_id)
+    row = await bot.db.private_rooms.get(guild.id, room_id)
     if row is None:
         raise commands.BadArgument("Choose a private room managed by this bot.")
     channel = await guild.fetch_channel(room_id)

@@ -45,7 +45,7 @@ class SemiRooms(commands.Cog):
         async with self.lock(("owner", guild.id, member.id)):
             configured = [
                 row
-                for row in await self.db.list_lobbies(guild.id)
+                for row in await self.db.lobbies.list(guild.id)
                 if row["settings_json"]["RoomMode"] == "semi"
             ]
             if source_lobby is not None:
@@ -56,7 +56,7 @@ class SemiRooms(commands.Cog):
                 raise commands.CheckFailure(
                     "You need a private-room lobby's creation role before creating a room."
                 )
-            for row in await self.db.list_semi_rooms(guild.id):
+            for row in await self.db.private_rooms.list(guild.id):
                 if row["owner_id"] != member.id:
                     continue
                 existing = guild.get_channel(row["channel_id"])
@@ -64,14 +64,14 @@ class SemiRooms(commands.Cog):
                     try:
                         existing = await guild.fetch_channel(row["channel_id"])
                     except discord.NotFound:
-                        await self.db.delete_semi_room(guild.id, row["channel_id"])
+                        await self.db.private_rooms.delete(guild.id, row["channel_id"])
                         continue
                 if source_lobby is not None:
                     return None  # Forced re-entry by an existing owner is deliberately a no-op.
                 raise commands.BadArgument(f"You already own a private room: <#{row['channel_id']}>.")
             if source_lobby is not None and (member.voice is None or member.voice.channel != source_lobby):
                 return None
-            await self.db.get_settings_guild(guild.id)
+            await self.db.guilds.get_settings(guild.id)
             channel = None
             tracked = False
             try:
@@ -92,7 +92,7 @@ class SemiRooms(commands.Cog):
                     overwrites=overwrites,
                     reason=f"Private room requested by {member.id}",
                 )
-                await self.db.set_semi_room(guild.id, channel.id, member.id)
+                await self.db.private_rooms.save(guild.id, channel.id, member.id)
                 tracked = True
                 if source_lobby is not None:
                     if member.voice is None or member.voice.channel != source_lobby:
@@ -110,7 +110,7 @@ class SemiRooms(commands.Cog):
                         log.exception("Private room rollback failed channel_id=%s", channel.id)
                         if not tracked:
                             try:
-                                await self.db.set_semi_room(guild.id, channel.id, member.id)
+                                await self.db.private_rooms.save(guild.id, channel.id, member.id)
                             except Exception:
                                 log.critical(
                                     "Private room needs manual recovery channel_id=%s",
@@ -119,7 +119,7 @@ class SemiRooms(commands.Cog):
                                 )
                 if channel_gone:
                     if tracked:
-                        await self.db.delete_semi_room(guild.id, channel.id)
+                        await self.db.private_rooms.delete(guild.id, channel.id)
                 raise
             # Creation is complete. A visibility failure is retryable by reconciliation.
             try:
@@ -151,7 +151,7 @@ class SemiRooms(commands.Cog):
         if guild.unavailable:
             return
         async with self.lock(("lobbies", guild.id)):
-            configured = await self.db.list_lobbies(guild.id)
+            configured = await self.db.lobbies.list(guild.id)
             for lobby in configured:
                 try:
                     await apply_lobby_gate(guild, lobby["lobby_id"], lobby["settings_json"])
@@ -161,9 +161,9 @@ class SemiRooms(commands.Cog):
                     log.exception("Lobby gate enforcement failed lobby_id=%s", lobby["lobby_id"])
             settings_by_lobby = {row["lobby_id"]: row["settings_json"] for row in configured}
             lobbies = {row["lobby_id"] for row in configured if row["settings_json"]["RoomMode"] == "semi"}
-            owners = {row["owner_id"] for row in await self.db.list_semi_rooms(guild.id)}
+            owners = {row["owner_id"] for row in await self.db.private_rooms.list(guild.id)}
             records = {
-                (row["lobby_id"], row["user_id"]): row for row in await self.db.list_lobby_locks(guild.id)
+                (row["lobby_id"], row["user_id"]): row for row in await self.db.lobbies.list_locks(guild.id)
             }
             desired = {(lobby_id, owner_id) for lobby_id in lobbies for owner_id in owners}
             for lobby_id, user_id in desired | records.keys():
@@ -181,7 +181,7 @@ class SemiRooms(commands.Cog):
                     record = records.get((lobby_id, user_id))
                     if (lobby_id, user_id) in desired:
                         if record is None:
-                            await self.db.save_lobby_lock(guild.id, lobby_id, user_id, overwrite.connect)
+                            await self.db.lobbies.save_lock(guild.id, lobby_id, user_id, overwrite.connect)
                         if overwrite.connect is not False:
                             overwrite.connect = False
                             await channel.set_permissions(
@@ -202,16 +202,16 @@ class SemiRooms(commands.Cog):
                                 overwrite=None if overwrite.is_empty() else overwrite,
                                 reason="Private-room lobby restriction released",
                             )
-                        await self.db.delete_lobby_lock(guild.id, lobby_id, user_id)
+                        await self.db.lobbies.delete_lock(guild.id, lobby_id, user_id)
                 except discord.NotFound:
-                    await self.db.delete_lobby_lock(guild.id, lobby_id, user_id)
+                    await self.db.lobbies.delete_lock(guild.id, lobby_id, user_id)
                 except Exception:
                     log.exception("Lobby restriction update failed lobby_id=%s user_id=%s", lobby_id, user_id)
 
     async def set_visibility(self, channel, owner_id, *, hidden):
         """Refresh all overwrites before editing visibility because Discord replaces the entire map."""
         channel = await channel.guild.fetch_channel(channel.id)
-        openers = await self.db.list_room_openers(channel.guild.id, channel.id)
+        openers = await self.db.private_rooms.list_openers(channel.guild.id, channel.id)
         overwrites = visibility_overwrites(channel, owner_id, hidden, opener_ids=openers)
         if overwrites != channel.overwrites:
             await channel.edit(
@@ -222,7 +222,7 @@ class SemiRooms(commands.Cog):
         """Recheck the stored deadline under the room lock before hiding or reopening the channel."""
         async with self.lock(("channel", row["channel_id"])):
             # Reload under the lock so a queued event cannot restore an old timer.
-            row = await self.db.get_semi_room(row["guild_id"], row["channel_id"])
+            row = await self.db.private_rooms.get(row["guild_id"], row["channel_id"])
             if row is None:
                 return
             guild = self.bot.get_guild(row["guild_id"])
@@ -233,7 +233,7 @@ class SemiRooms(commands.Cog):
                 try:
                     channel = await guild.fetch_channel(row["channel_id"])
                 except discord.NotFound:
-                    await self.db.delete_semi_room(guild.id, row["channel_id"])
+                    await self.db.private_rooms.delete(guild.id, row["channel_id"])
                     return
             if not isinstance(channel, discord.VoiceChannel):
                 return
@@ -251,22 +251,22 @@ class SemiRooms(commands.Cog):
                             )
             if room_is_occupied(channel):
                 await self.set_visibility(channel, row["owner_id"], hidden=False)
-                await self.db.update_semi_state(channel.id, hidden=False, expires_at=None)
+                await self.db.private_rooms.update_state(channel.id, hidden=False, expires_at=None)
             elif row["hidden"]:
                 # Also handles changed roles/manager permissions while hidden.
                 await self.set_visibility(channel, row["owner_id"], hidden=True)
             elif row["expires_at"] is None:
-                await self.db.update_semi_state(
+                await self.db.private_rooms.update_state(
                     channel.id, hidden=False, expires_at=int(time.time()) + HIDE_DELAY
                 )
             elif row["expires_at"] > int(time.time()) + HIDE_DELAY:
                 # Bound older 15-minute deadlines after upgrading the bot.
-                await self.db.update_semi_state(
+                await self.db.private_rooms.update_state(
                     channel.id, hidden=False, expires_at=int(time.time()) + HIDE_DELAY
                 )
             elif row["expires_at"] <= time.time():
                 await self.set_visibility(channel, row["owner_id"], hidden=True)
-                await self.db.update_semi_state(channel.id, hidden=True, expires_at=None)
+                await self.db.private_rooms.update_state(channel.id, hidden=True, expires_at=None)
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member, before, after):
@@ -275,7 +275,7 @@ class SemiRooms(commands.Cog):
         for channel in (before.channel, after.channel):
             if channel is not None:
                 try:
-                    row = await self.db.get_semi_room(member.guild.id, channel.id)
+                    row = await self.db.private_rooms.get(member.guild.id, channel.id)
                     if row:
                         await self.reconcile_room(row)
                 except Exception:
@@ -283,7 +283,7 @@ class SemiRooms(commands.Cog):
 
         if after.channel is not None and not member.bot:
             try:
-                lobby = await self.db.get_lobby(member.guild.id, after.channel.id)
+                lobby = await self.db.lobbies.get(member.guild.id, after.channel.id)
                 if lobby and lobby["settings_json"].get("RoomMode") == "semi":
                     if not may_create_room(member, lobby["settings_json"]):
                         return
@@ -301,14 +301,14 @@ class SemiRooms(commands.Cog):
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):
         try:
-            await self.db.delete_semi_room(channel.guild.id, channel.id)
+            await self.db.private_rooms.delete(channel.guild.id, channel.id)
             await self.sync_lobby_locks(channel.guild)
         except Exception:
             log.exception("Private room deletion event failed channel_id=%s", channel.id)
 
     async def refresh_hidden(self, guild):
         try:
-            for row in await self.db.list_semi_rooms(guild.id):
+            for row in await self.db.private_rooms.list(guild.id):
                 if row["hidden"]:
                     try:
                         await self.reconcile_room(row)
@@ -331,7 +331,7 @@ class SemiRooms(commands.Cog):
     async def on_guild_channel_update(self, before, after):
         if before.overwrites != after.overwrites:
             try:
-                row = await self.db.get_semi_room(after.guild.id, after.id)
+                row = await self.db.private_rooms.get(after.guild.id, after.id)
                 if row and row["hidden"]:
                     await self.reconcile_room(row)
             except Exception:
@@ -342,7 +342,7 @@ class SemiRooms(commands.Cog):
         if not self.bot.is_ready():
             return
         try:
-            for row in await self.db.list_semi_rooms():
+            for row in await self.db.private_rooms.list():
                 try:
                     await self.reconcile_room(row)
                 except Exception:
