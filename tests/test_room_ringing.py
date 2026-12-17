@@ -9,11 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 from discord.ext import commands
 
+from bot import set_lobby
 from data.db_helper import DBHelper
-from room_ringing import LOBBY_PERMISSIONS, IgnoreReasonModal, RingConfirmation, RingRequest, RoomRinging
-from semi_rooms import SemiRooms
+from rooms.private import SemiRooms
+from rooms.ringing import LOBBY_PERMISSIONS, IgnoreReasonModal, RingConfirmation, RingRequest, RoomRinging
 from test_room_features import discord_error, permission_fixture
-from utility_bot import set_lobby
 
 
 class RingingTests(unittest.IsolatedAsyncioTestCase):
@@ -210,7 +210,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
     async def test_ignore_reason_expiry_and_move_failure(self):
         request = await self.request()
         self.guest.move_to.side_effect = discord_error(discord.Forbidden)
-        with self.assertLogs("room_ringing", level="ERROR"):
+        with self.assertLogs("rooms.ringing", level="ERROR"):
             await request.decide(self.interaction(), allow=True)
         self.assertFalse(request.done)
         await request.decide(self.interaction(), allow=False, reason="Finishing a game")
@@ -438,7 +438,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
     async def test_add_guest_failed_permission_edit_stays_pending(self):
         request = await self.request()
         self.room.set_permissions.side_effect = discord_error(discord.Forbidden)
-        with self.assertLogs("room_ringing", level="ERROR"):
+        with self.assertLogs("rooms.ringing", level="ERROR"):
             await request.decide(self.interaction(), allow=True, add_guest=True)
         self.guest.move_to.assert_not_awaited()
         self.assertFalse(request.done)
@@ -448,7 +448,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         message = Mock(delete=AsyncMock(side_effect=discord_error(discord.Forbidden)))
         self.room.get_partial_message.return_value = message
         restarted = RoomRinging(self.bot)
-        with self.assertLogs("room_ringing", level="WARNING"):
+        with self.assertLogs("rooms.ringing", level="WARNING"):
             await restarted.cleanup_messages()
         self.assertEqual(len(await self.db.due_ring_messages(1)), 1)
         message.delete.side_effect = discord_error(discord.NotFound)

@@ -9,8 +9,8 @@ from weakref import WeakValueDictionary
 import discord
 from discord.ext import commands, tasks
 
-from lobby_access import may_create_room
-from room_permissions import ROOM_PERMISSIONS, room_is_occupied
+from rooms.lobby import may_create_room
+from rooms.permissions import ROOM_PERMISSIONS, room_is_occupied
 
 log = logging.getLogger(__name__)
 CHECK_INTERVAL = 60
@@ -19,6 +19,8 @@ OWNER_PERMISSIONS = ROOM_PERMISSIONS
 
 
 class VoiceChannels(commands.Cog):
+    """Create temporary rooms on voice joins and reconcile missed departures periodically."""
+
     def __init__(self, bot, db):
         self.bot = bot
         self.db = db
@@ -96,7 +98,7 @@ class VoiceChannels(commands.Cog):
             )
 
     def build_overwrites(self, member, settings):
-        # Custom rooms deliberately do not inherit category overwrites.
+        """Restore saved channel permissions and grant the owner control without inheriting category rules."""
         overwrites = {}
         for entry in settings.get("overwrites", []):
             target = (
@@ -210,6 +212,7 @@ class VoiceChannels(commands.Cog):
             )
 
     async def prune_row(self, row):
+        """Recheck occupancy before expiring a room. Only confirmed deletions clear missing channels."""
         guild_id, channel_id, lobby_id, owner_id, original_name, purpose, expiry, save_settings, _ = row
         guild = self.bot.get_guild(guild_id)
         if guild is None or guild.unavailable:

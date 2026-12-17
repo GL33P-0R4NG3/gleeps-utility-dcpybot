@@ -1,4 +1,5 @@
-# db_helper.py
+"""Persist server settings, room ownership, access grants and cleanup deadlines in SQLite."""
+
 import json
 import logging
 from collections.abc import AsyncGenerator
@@ -29,7 +30,9 @@ class DBHelper:
     #  Initialize the database – creates all if not present
     # -------------------------------------------------------------------------------
     async def init(self) -> None:
-        # Rebuild legacy child tables transactionally; never discard orphaned data.
+        """Create missing tables and back up legacy schemas before rebuilding them.
+
+        Abort the migration if the resulting foreign keys reference missing records."""
         async with aiosqlite.connect(self.path) as db:
             legacy = False
             for table in ("users", "voice_channels"):

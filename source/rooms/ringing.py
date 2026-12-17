@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 from discord.ext import commands, tasks
 
-from room_permissions import apply_member_defaults, can_manage_room
+from rooms.permissions import apply_member_defaults, can_manage_room
 
 log = logging.getLogger(__name__)
 REQUEST_TIMEOUT = 5 * 60
@@ -95,6 +95,8 @@ class IgnoreReasonModal(discord.ui.Modal, title="Ignore room request"):
 
 
 class RingRequest(discord.ui.View):
+    """Represent one pending visit request for a member and room until a decision or timeout."""
+
     def __init__(self, service, ctx, room_id: int, lobby_id: int):
         super().__init__(timeout=REQUEST_TIMEOUT)
         self.service = service
@@ -147,6 +149,7 @@ class RingRequest(discord.ui.View):
             log.info("Ring result could not be delivered requester_id=%s", self.requester_id)
 
     async def finish(self, text: str):
+        """Release the pending request immediately and schedule cleanup of its Discord message."""
         self.done = True
         self.stop()
         if self.expiry_task is not None and self.expiry_task is not asyncio.current_task():
@@ -347,6 +350,8 @@ class RingRequest(discord.ui.View):
 
 
 class RoomRinging(commands.Cog):
+    """Keep active requests in memory and persist message cleanup so it can resume after a restart."""
+
     def __init__(self, bot):
         self.bot = bot
         self.pending: dict[tuple[int, int, int], RingRequest] = {}

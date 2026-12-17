@@ -8,16 +8,18 @@ from weakref import WeakValueDictionary
 import discord
 from discord.ext import commands, tasks
 
-from lobby_access import apply_lobby_gate, gate_role_id, may_create_room
-from room_help import RoomHelpView, welcome_embed
-from room_permissions import room_is_occupied, visibility_overwrites
-from voice_channels import CHECK_INTERVAL, OWNER_PERMISSIONS
+from rooms.help import RoomHelpView, welcome_embed
+from rooms.lobby import apply_lobby_gate, gate_role_id, may_create_room
+from rooms.permissions import room_is_occupied, visibility_overwrites
+from rooms.temporary import CHECK_INTERVAL, OWNER_PERMISSIONS
 
 log = logging.getLogger(__name__)
 HIDE_DELAY = 5 * 60
 
 
 class SemiRooms(commands.Cog):
+    """Keep private rooms and their settings across visits. Hidden rooms can reopen on a voice join."""
+
     def __init__(self, bot, db):
         self.bot = bot
         self.db = db
@@ -207,8 +209,7 @@ class SemiRooms(commands.Cog):
                     log.exception("Lobby restriction update failed lobby_id=%s user_id=%s", lobby_id, user_id)
 
     async def set_visibility(self, channel, owner_id, *, hidden):
-        # Channel edits replace the complete overwrite map. Read Discord's latest
-        # state so a delayed gateway update cannot reset a recent manual grant.
+        """Refresh all overwrites before editing visibility because Discord replaces the entire map."""
         channel = await channel.guild.fetch_channel(channel.id)
         openers = await self.db.list_room_openers(channel.guild.id, channel.id)
         overwrites = visibility_overwrites(channel, owner_id, hidden, opener_ids=openers)
@@ -218,6 +219,7 @@ class SemiRooms(commands.Cog):
             )
 
     async def reconcile_room(self, row):
+        """Recheck the stored deadline under the room lock before hiding or reopening the channel."""
         async with self.lock(("channel", row["channel_id"])):
             # Reload under the lock so a queued event cannot restore an old timer.
             row = await self.db.get_semi_room(row["guild_id"], row["channel_id"])

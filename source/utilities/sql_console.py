@@ -90,6 +90,8 @@ class SQLView(discord.ui.View):
 
 
 class SQLConsole(commands.Cog):
+    """Serialize owner submissions across guilds because they share one database."""
+
     def __init__(self, bot):
         self.bot = bot
         self.lock = asyncio.Lock()

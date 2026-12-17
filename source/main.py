@@ -52,7 +52,7 @@ def main():
         ],
     )
     configure_voice_trace()
-    from utility_bot import BOT
+    from bot import BOT
 
     BOT.run(token, log_handler=None)
 

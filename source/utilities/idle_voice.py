@@ -5,6 +5,8 @@ from discord.ext import commands
 
 
 class IdleVoice(commands.Cog):
+    """Reserve the guild's voice connection until disconnected, without saving state across restarts."""
+
     @commands.hybrid_group(invoke_without_command=True)
     @discord.app_commands.guild_only()
     async def afk(self, ctx):

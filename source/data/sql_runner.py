@@ -19,6 +19,9 @@ class SQLResult:
 
 
 def run_sql(path: str, statement: str, *, seconds: float = 3.0) -> SQLResult:
+    """Execute one statement synchronously. Async callers should use execute_sql to avoid blocking Discord.
+
+    Back up the database before writes, roll back failures and truncate large results."""
     if not statement.strip() or len(statement) > 10_000:
         raise ValueError("Enter one SQL statement, up to 10,000 characters.")
     readonly_pragmas = {

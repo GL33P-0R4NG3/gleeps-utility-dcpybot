@@ -32,6 +32,7 @@ def lobby_overwrites(channel, role):
 
 
 async def apply_lobby_gate(guild, lobby_id, settings, *, rollback=None):
+    """Apply the creation role without granting room access. Register an undo step during setup."""
     role_id = gate_role_id(settings)
     if role_id is None:
         return

@@ -11,9 +11,9 @@ import discord
 from discord.ext import commands
 
 from data.db_helper import DBHelper
-from idle_voice import IdleVoice
 from music import Music, Request, Session, Track, resolve_track, wait_for_voice_encryption, youtube_query
 from music_queue_view import QueueView
+from utilities.idle_voice import IdleVoice
 
 
 class MusicTests(unittest.IsolatedAsyncioTestCase):

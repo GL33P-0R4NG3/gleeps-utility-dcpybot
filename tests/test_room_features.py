@@ -17,11 +17,11 @@ from discord.ext.commands.view import StringView
 
 from data.db_helper import DBHelper
 from data.sql_runner import execute_sql, run_sql
-from room_commands import DeleteRoomView, RoomCommands
-from room_permissions import can_manage_room, visibility_overwrites
-from semi_rooms import SemiRooms
-from sql_console import SQLConsole, SQLModal, SQLView
-from voice_channels import VoiceChannels
+from rooms.commands import DeleteRoomView, RoomCommands
+from rooms.permissions import can_manage_room, visibility_overwrites
+from rooms.private import SemiRooms
+from rooms.temporary import VoiceChannels
+from utilities.sql_console import SQLConsole, SQLModal, SQLView
 
 
 def discord_error(kind=discord.NotFound):
@@ -123,7 +123,7 @@ class PermissionTests(unittest.TestCase):
 
 class LobbyGateTests(unittest.TestCase):
     def test_gate_requires_role_even_for_administrator(self):
-        from lobby_access import may_create_room
+        from rooms.lobby import may_create_room
 
         channel, owner, _manager, guest, access = permission_fixture()
         for member in (owner, guest):
@@ -135,7 +135,7 @@ class LobbyGateTests(unittest.TestCase):
         self.assertTrue(may_create_room(owner, {"GateRoleID": channel.guild.default_role.id}))
 
     def test_other_role_and_member_allows_cannot_bypass_gate(self):
-        from lobby_access import lobby_overwrites
+        from rooms.lobby import lobby_overwrites
 
         channel, owner, manager, guest, access = permission_fixture()
         updated = lobby_overwrites(channel, access)
@@ -401,7 +401,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_welcome_failure_does_not_undo_private_room(self):
         service, _guild, member, channel, role = self.semi_creation_fixture()
         channel.send.side_effect = discord_error(discord.Forbidden)
-        with self.assertLogs("semi_rooms", level="WARNING"):
+        with self.assertLogs("rooms.private", level="WARNING"):
             await service.create_room(member, None, "Private room")
         self.assertIsNotNone(await self.db.get_semi_room(1, 21))
         channel.delete.assert_not_awaited()
@@ -602,7 +602,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("deleted", ctx.reply.await_args.args[0])
 
     async def test_lobby_command_order_and_everyone_converter(self):
-        from utility_bot import AccessRoleConverter, set_lobby
+        from bot import AccessRoleConverter, set_lobby
 
         self.assertEqual(list(set_lobby.clean_params), ["mode", "channel", "role", "lobbychannel"])
         ctx = Mock()
@@ -619,16 +619,16 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         ctx.reply = AsyncMock()
         channel = Mock(id=20)
-        with patch("utility_bot.apply_lobby_gate", new=AsyncMock()):
+        with patch("bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "temp", channel, ctx.guild.default_role)
         self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["RoomMode"], "temporary")
         ctx.guild.default_role.is_default.return_value = True
-        with patch("utility_bot.apply_lobby_gate", new=AsyncMock()):
+        with patch("bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", channel, ctx.guild.default_role)
         self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["GateRoleID"], ctx.guild.default_role.id)
 
     async def test_setlobby_without_role_preserves_existing_gate_without_creating_roles(self):
-        from utility_bot import set_lobby
+        from bot import set_lobby
 
         role = Mock(id=99)
         role.is_default.return_value = False
@@ -643,7 +643,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.get_cog.return_value.validate_configuration = AsyncMock()
         ctx.bot.db.set_lobby = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
-        with patch("utility_bot.apply_lobby_gate", new=AsyncMock()):
+        with patch("bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", Mock(id=20))
         self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["GateRoleID"], 99)
         ctx.guild.create_role.assert_not_awaited()

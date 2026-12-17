@@ -7,20 +7,22 @@ import discord
 from discord.ext import commands
 
 from data.db_helper import DBHelper
-from idle_voice import IdleVoice
-from lobby_access import apply_lobby_gate
 from music import Music
-from room_commands import RoomCommands
-from room_help import RoomHelpView
-from room_ringing import RoomRinging
-from semi_rooms import SemiRooms
-from sql_console import SQLConsole
-from voice_channels import VoiceChannels
+from rooms.commands import RoomCommands
+from rooms.help import RoomHelpView
+from rooms.lobby import apply_lobby_gate
+from rooms.private import SemiRooms
+from rooms.ringing import RoomRinging
+from rooms.temporary import VoiceChannels
+from utilities.idle_voice import IdleVoice
+from utilities.sql_console import SQLConsole
 
 log = logging.getLogger(__name__)
 
 
 class UtilityBot(commands.Bot):
+    """Share one database across cogs and coordinate music and AFK voice use per guild."""
+
     def __init__(self, db=None):
         intents = discord.Intents.default()
         intents.members = True
@@ -36,6 +38,7 @@ class UtilityBot(commands.Bot):
             await ctx.defer(ephemeral=True)
 
     async def setup_hook(self):
+        """Initialize storage and register all commands before syncing the global command tree."""
         await self.db.init()
         self.add_view(RoomHelpView())
         await self.add_cog(VoiceChannels(self, self.db))
@@ -139,7 +142,7 @@ async def set_lobby(
             await ringing.validate_configuration(ctx.guild, channel, lobbychannel)
         existing = await ctx.bot.db.get_lobby(ctx.guild.id, channel.id)
         if role is None:
-            from lobby_access import gate_role_id
+            from rooms.lobby import gate_role_id
 
             previous = gate_role_id(existing["settings_json"]) if existing else None
             role = ctx.guild.get_role(previous) if previous else ctx.guild.default_role

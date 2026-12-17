@@ -9,9 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 
 from data.db_helper import DBHelper
-from room_commands import RoomCommands
-from room_help import RoomHelpView
-from semi_rooms import SemiRooms
+from rooms.commands import RoomCommands
+from rooms.help import RoomHelpView
+from rooms.private import SemiRooms
 from test_room_features import discord_error, permission_fixture
 
 
@@ -204,8 +204,8 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
 
         role = self.guest.roles[1]
         with (
-            patch("room_commands.commands.MemberConverter.convert", new=AsyncMock(return_value=self.guest)),
-            patch("room_commands.commands.RoleConverter.convert", new=AsyncMock(return_value=role)),
+            patch("rooms.commands.commands.MemberConverter.convert", new=AsyncMock(return_value=self.guest)),
+            patch("rooms.commands.commands.RoleConverter.convert", new=AsyncMock(return_value=role)),
         ):
             result = await self.cog.parse_members(self.ctx, "<@12>, <@&2> <@12>")
         self.assertEqual(result, [self.guest, role])
@@ -242,8 +242,8 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.list_room_openers(1, 20), {self.guest.id})
 
     async def test_manager_full_channel_permissions_and_demotion(self):
-        from room_permissions import ROOM_MODERATION_PERMISSIONS, ROOM_PERMISSIONS
-        from voice_channels import OWNER_PERMISSIONS
+        from rooms.permissions import ROOM_MODERATION_PERMISSIONS, ROOM_PERMISSIONS
+        from rooms.temporary import OWNER_PERMISSIONS
 
         self.assertEqual(OWNER_PERMISSIONS, ROOM_PERMISSIONS)
         for name in ("create_events", "manage_events", "set_voice_channel_status", "bypass_slowmode"):
@@ -261,7 +261,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(flags.connect)
 
     async def test_guests_and_openers_get_everyday_permissions_only(self):
-        from room_permissions import ROOM_MEMBER_PERMISSIONS, ROOM_MODERATION_PERMISSIONS
+        from rooms.permissions import ROOM_MEMBER_PERMISSIONS, ROOM_MODERATION_PERMISSIONS
 
         for opener in (False, True):
             self.channel.overwrites[self.guest] = discord.PermissionOverwrite()

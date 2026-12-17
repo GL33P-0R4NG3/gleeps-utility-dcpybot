@@ -5,7 +5,7 @@ import logging
 import discord
 from discord.ext import commands
 
-from room_permissions import (
+from rooms.permissions import (
     ROOM_MODERATION_PERMISSIONS,
     ROOM_PERMISSIONS,
     apply_member_defaults,
@@ -269,6 +269,9 @@ class RoomCommands(commands.Cog):
     async def update_members(
         self, ctx, channel, members, *, management=False, enabled, opener=False, remove_entry=False
     ):
+        """Serialize access edits with visibility changes and recheck the caller against the current channel.
+
+        Removing an entry restores inherited access. A denial keeps an explicit Connect restriction."""
         service = self.bot.get_cog("SemiRooms")
         changed, skipped_managers, skipped_others = [], [], []
         async with service.lock(("channel", channel.id)):

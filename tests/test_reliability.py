@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 
 from data.db_helper import DBHelper
-from voice_channels import DELETE_DELAY, VoiceChannels
+from rooms.temporary import DELETE_DELAY, VoiceChannels
 
 
 def http_error(kind=discord.Forbidden):
@@ -101,7 +101,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_setup_and_shutdown_without_discord_login(self):
-        from utility_bot import UtilityBot
+        from bot import UtilityBot
 
         db = Mock(init=AsyncMock())
         bot = UtilityBot(db)
@@ -192,7 +192,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.db.iterate_voice_rows = rows
         self.service.prune_row = AsyncMock(side_effect=[RuntimeError("bad room"), None])
-        with self.assertLogs("voice_channels", level="ERROR"):
+        with self.assertLogs("rooms.temporary", level="ERROR"):
             await self.service.prune_expired()
         self.assertEqual(self.service.prune_row.await_count, 2)
 
@@ -249,7 +249,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         member, lobby = self.prepare_creation()
         member.move_to.side_effect = http_error()
         self.channel.delete.side_effect = http_error()
-        with self.assertLogs("voice_channels", level="ERROR"):
+        with self.assertLogs("rooms.temporary", level="ERROR"):
             with self.assertRaises(discord.Forbidden):
                 await self.service.create_room(member, lobby)
         self.db.delete_voice_channel.assert_not_awaited()
@@ -257,7 +257,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_welcome_failure_does_not_rollback(self):
         member, lobby = self.prepare_creation()
         self.channel.send.side_effect = http_error()
-        with self.assertLogs("voice_channels", level="WARNING"):
+        with self.assertLogs("rooms.temporary", level="WARNING"):
             await self.service.create_room(member, lobby)
         self.channel.delete.assert_not_awaited()
         overwrites = self.guild.create_voice_channel.await_args.kwargs["overwrites"]
