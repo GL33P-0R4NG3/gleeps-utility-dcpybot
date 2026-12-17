@@ -9,10 +9,10 @@ from discord.ext import commands
 from data.db_helper import DBHelper
 from music.commands import Music
 from rooms.commands import RoomCommands
+from rooms.creation_lobby import apply_lobby_gate
 from rooms.help import RoomHelpView
-from rooms.lobby import apply_lobby_gate
 from rooms.private import SemiRooms
-from rooms.ringing import RoomRinging
+from rooms.ringing.service import RoomRinging
 from rooms.temporary import VoiceChannels
 from utilities.idle_voice import IdleVoice
 from utilities.sql_console import SQLConsole
@@ -133,16 +133,16 @@ async def set_lobby(
     if lobbychannel is not None and lobbychannel.id == channel.id:
         raise commands.BadArgument("The waiting lobby must be separate from the creation channel.")
     rooms = ctx.bot.get_cog("SemiRooms")
-    ringing = ctx.bot.get_cog("RoomRinging")
+    waiting_lobby = ctx.bot.get_cog("RoomRinging").lobby
     async with rooms.lock(("lobbies", ctx.guild.id)):
         configured = await ctx.bot.db.list_lobbies(ctx.guild.id)
         if any(row["settings_json"].get("RingLobbyID") == channel.id for row in configured):
             raise commands.BadArgument("That channel is a waiting lobby. Choose a separate creation channel.")
         if mode == "semi":
-            await ringing.validate_configuration(ctx.guild, channel, lobbychannel)
+            await waiting_lobby.validate_configuration(ctx.guild, channel, lobbychannel)
         existing = await ctx.bot.db.get_lobby(ctx.guild.id, channel.id)
         if role is None:
-            from rooms.lobby import gate_role_id
+            from rooms.creation_lobby import gate_role_id
 
             previous = gate_role_id(existing["settings_json"]) if existing else None
             role = ctx.guild.get_role(previous) if previous else ctx.guild.default_role
@@ -162,7 +162,7 @@ async def set_lobby(
         async with AsyncExitStack() as rollback:
             await apply_lobby_gate(ctx.guild, channel.id, settings, rollback=rollback)
             if mode == "semi":
-                waiting = await ringing.prepare_lobby(ctx.guild, channel, lobbychannel, rollback)
+                waiting = await waiting_lobby.prepare_lobby(ctx.guild, channel, lobbychannel, rollback)
                 if settings.get("RingLobbyID") != waiting.id:
                     settings.pop("RingHelpMessageID", None)
                 settings["RingLobbyID"] = waiting.id
@@ -170,7 +170,7 @@ async def set_lobby(
             rollback.pop_all()
     if waiting is not None:
         try:
-            await ringing.usage_message(waiting)
+            await waiting_lobby.usage_message(waiting)
         except Exception:
             log.exception("Could not send waiting-lobby help channel_id=%s", waiting.id)
     await rooms.sync_lobby_locks(ctx.guild)

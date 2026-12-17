@@ -12,7 +12,11 @@ from discord.ext import commands
 from bot import set_lobby
 from data.db_helper import DBHelper
 from rooms.private import SemiRooms
-from rooms.ringing import LOBBY_PERMISSIONS, IgnoreReasonModal, RingConfirmation, RingRequest, RoomRinging
+from rooms.ringing.lobby import LOBBY_PERMISSIONS
+from rooms.ringing.request import RingRequest
+from rooms.ringing.service import RoomRinging
+from rooms.ringing.validation import validate_visit
+from rooms.ringing.views import IgnoreReasonModal, RingConfirmation
 from test_room_features import discord_error, permission_fixture
 
 
@@ -110,63 +114,63 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
 
         interaction.followup.send.side_effect = strict_send
         self.ctx.interaction.followup.send.side_effect = strict_send
-        await request.ignore.callback(interaction)
+        await request.view.ignore.callback(interaction)
         self.assertTrue(request.done)
         self.assertEqual(interaction.followup.send.await_args.args[0], "Request ignored.")
 
     async def test_outsider_ignore_returns_refusal(self):
         request = await self.request()
         interaction = self.interaction(self.guest)
-        await request.ignore.callback(interaction)
+        await request.view.ignore.callback(interaction)
         self.assertFalse(request.done)
         self.assertNotIn("view", interaction.followup.send.await_args.kwargs)
         self.assertIn("Only the owner or managers", interaction.followup.send.await_args.args[0])
 
     async def test_validation_rejects_wrong_lobby_target_and_section(self):
         with self.assertRaisesRegex(commands.BadArgument, "lobby or a room-creation"):
-            await self.service.validate(self.guest, 30)
+            await validate_visit(self.bot, self.guest, 30)
         with self.assertRaisesRegex(commands.BadArgument, "lobby or a room-creation"):
-            await self.service.validate(self.guest, 40)
+            await validate_visit(self.bot, self.guest, 40)
         with self.assertRaisesRegex(commands.BadArgument, "managed by this bot"):
-            await self.service.validate(self.guest, 99)
+            await validate_visit(self.bot, self.guest, 99)
         self.room.category_id = 51
         with self.assertRaisesRegex(commands.BadArgument, "outside"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
         self.guest.voice = None
         with self.assertRaisesRegex(commands.BadArgument, "Join the doorbell"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
 
     async def test_default_deny_is_allowed_but_personal_and_role_denies_are_not(self):
-        self.assertIs(await self.service.validate(self.guest, 20), self.room)
+        self.assertIs(await validate_visit(self.bot, self.guest, 20), self.room)
         for permission in ("connect", "view_channel"):
             for target in (self.guest, self.role):
                 with self.subTest(permission=permission, target=target.id):
                     original = self.room.overwrites[target]
                     self.room.overwrites[target] = discord.PermissionOverwrite(**{permission: False})
                     with self.assertRaises(commands.CheckFailure):
-                        await self.service.validate(self.guest, 20)
+                        await validate_visit(self.bot, self.guest, 20)
                     self.room.overwrites[target] = original
 
     async def test_empty_hidden_full_timeout_and_existing_access(self):
         self.room.members = []
         with self.assertRaisesRegex(commands.BadArgument, "inactive or empty"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
         self.room.members = [self.owner]
         await self.db.update_semi_state(20, hidden=True, expires_at=None)
         with self.assertRaisesRegex(commands.BadArgument, "inactive or empty"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
         await self.db.update_semi_state(20, hidden=False, expires_at=None)
         self.room.user_limit = 1
         with self.assertRaisesRegex(commands.BadArgument, "full"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
         self.room.user_limit = 0
         self.guest.is_timed_out.return_value = True
         with self.assertRaisesRegex(commands.CheckFailure, "timed out"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
         self.guest.is_timed_out.return_value = False
         self.room.permissions_for.side_effect = lambda member: discord.Permissions.all()
         with self.assertRaisesRegex(commands.BadArgument, "already have access"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
 
     async def test_accept_only_once_and_no_permission_grant(self):
         request = await self.request()
@@ -234,7 +238,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
             await self.service.ring(self.ctx, other)
         self.lobby.permissions_for.return_value = discord.Permissions.none()
         with self.assertRaisesRegex(commands.BadArgument, "Move Members"):
-            await self.service.validate(self.guest, 20)
+            await validate_visit(self.bot, self.guest, 20)
 
     async def configure_lobby(self, waiting=None):
         self.ctx.bot = self.bot
@@ -344,7 +348,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.guest.move_to.assert_not_awaited()
         self.assertTrue(request.done)
         with self.assertRaisesRegex(commands.CheckFailure, "explicitly denies"):
-            await self.service.validate(self.guest, self.room.id)
+            await validate_visit(self.bot, self.guest, self.room.id)
         request.message.delete.assert_awaited_once_with(delay=0)
 
     async def test_confirmation_cannot_deny_after_another_manager_accepts(self):
@@ -365,7 +369,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expiry_ignores_and_deletes_card(self):
         request = await self.request()
-        self.assertEqual(request.timeout, 300)
+        self.assertEqual(request.view.timeout, 300)
         await request.on_timeout()
         self.assertTrue(request.done)
         self.assertFalse(self.service.pending)
@@ -391,7 +395,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         request = await self.request()
         await self.service.on_voice_state_update(self.guest, Mock(channel=self.lobby), Mock(channel=None))
         self.assertTrue(request.done)
-        self.assertTrue(all(item.disabled for item in request.children))
+        self.assertTrue(all(item.disabled for item in request.view.children))
         self.guest.move_to.assert_not_awaited()
 
     async def test_expired_request_allows_another_ring(self):
@@ -404,9 +408,9 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
     async def test_add_guest_one_click_preserves_custom_permissions(self):
         request = await self.request()
         self.room.overwrites[self.guest].attach_files = False
-        await request.add_guest.callback(self.interaction())
+        await request.view.add_guest.callback(self.interaction())
         self.assertEqual(
-            [button.label for button in request.children],
+            [button.label for button in request.view.children],
             ["Allow", "Ignore", "Deny", "Ignore with reason", "Add guest"],
         )
         overwrite = self.room.overwrites[self.guest]
@@ -422,7 +426,7 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
     async def test_add_guest_rechecks_manager_authorization(self):
         request = await self.request()
         self.room.overwrites[self.manager.roles[-1]].manage_channels = False
-        await request.add_guest.callback(self.interaction())
+        await request.view.add_guest.callback(self.interaction())
         self.room.set_permissions.assert_not_awaited()
         self.guest.move_to.assert_not_awaited()
         self.assertFalse(request.done)
@@ -502,14 +506,14 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
     async def test_deleted_guide_is_replaced_and_recorded(self):
         await self.db.update_lobby_setting(1, 30, "RingHelpMessageID", 100)
         self.lobby.fetch_message.side_effect = discord_error(discord.NotFound)
-        guide = await self.service.usage_message(self.lobby)
+        guide = await self.service.lobby.usage_message(self.lobby)
         self.assertEqual(guide.id, 201)
         row = await self.db.get_lobby(1, 30)
         self.assertEqual(row["settings_json"]["RingHelpMessageID"], 201)
 
     async def test_existing_guide_is_reused_without_rewriting_user_wording(self):
         await self.db.update_lobby_setting(1, 30, "RingHelpMessageID", 201)
-        await self.service.usage_message(self.lobby)
+        await self.service.lobby.usage_message(self.lobby)
         self.lobby.send.assert_not_awaited()
         self.lobby.fetch_message.return_value.edit.assert_not_called()
 

@@ -123,7 +123,7 @@ class PermissionTests(unittest.TestCase):
 
 class LobbyGateTests(unittest.TestCase):
     def test_gate_requires_role_even_for_administrator(self):
-        from rooms.lobby import may_create_room
+        from rooms.creation_lobby import may_create_room
 
         channel, owner, _manager, guest, access = permission_fixture()
         for member in (owner, guest):
@@ -135,7 +135,7 @@ class LobbyGateTests(unittest.TestCase):
         self.assertTrue(may_create_room(owner, {"GateRoleID": channel.guild.default_role.id}))
 
     def test_other_role_and_member_allows_cannot_bypass_gate(self):
-        from rooms.lobby import lobby_overwrites
+        from rooms.creation_lobby import lobby_overwrites
 
         channel, owner, manager, guest, access = permission_fixture()
         updated = lobby_overwrites(channel, access)
@@ -612,9 +612,11 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.db.get_lobby = AsyncMock(return_value={"settings_json": {}})
         ctx.bot.db.list_lobbies = AsyncMock(return_value=[])
         ctx.bot.get_cog.return_value.lock.return_value = asyncio.Lock()
-        ctx.bot.get_cog.return_value.prepare_lobby = AsyncMock(return_value=Mock(id=40, mention="#lobby"))
-        ctx.bot.get_cog.return_value.usage_message = AsyncMock()
-        ctx.bot.get_cog.return_value.validate_configuration = AsyncMock()
+        ctx.bot.get_cog.return_value.lobby.prepare_lobby = AsyncMock(
+            return_value=Mock(id=40, mention="#lobby")
+        )
+        ctx.bot.get_cog.return_value.lobby.usage_message = AsyncMock()
+        ctx.bot.get_cog.return_value.lobby.validate_configuration = AsyncMock()
         ctx.bot.db.set_lobby = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         ctx.reply = AsyncMock()
@@ -638,9 +640,11 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.db.get_lobby = AsyncMock(return_value={"settings_json": {"GateRoleID": 99}})
         ctx.bot.db.list_lobbies = AsyncMock(return_value=[])
         ctx.bot.get_cog.return_value.lock.return_value = asyncio.Lock()
-        ctx.bot.get_cog.return_value.prepare_lobby = AsyncMock(return_value=Mock(id=40, mention="#lobby"))
-        ctx.bot.get_cog.return_value.usage_message = AsyncMock()
-        ctx.bot.get_cog.return_value.validate_configuration = AsyncMock()
+        ctx.bot.get_cog.return_value.lobby.prepare_lobby = AsyncMock(
+            return_value=Mock(id=40, mention="#lobby")
+        )
+        ctx.bot.get_cog.return_value.lobby.usage_message = AsyncMock()
+        ctx.bot.get_cog.return_value.lobby.validate_configuration = AsyncMock()
         ctx.bot.db.set_lobby = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         with patch("bot.apply_lobby_gate", new=AsyncMock()):

@@ -9,7 +9,7 @@ from weakref import WeakValueDictionary
 import discord
 from discord.ext import commands, tasks
 
-from rooms.lobby import may_create_room
+from rooms.creation_lobby import may_create_room
 from rooms.permissions import ROOM_PERMISSIONS, room_is_occupied
 
 log = logging.getLogger(__name__)

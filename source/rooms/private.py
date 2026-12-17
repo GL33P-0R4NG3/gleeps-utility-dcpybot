@@ -8,8 +8,8 @@ from weakref import WeakValueDictionary
 import discord
 from discord.ext import commands, tasks
 
+from rooms.creation_lobby import apply_lobby_gate, gate_role_id, may_create_room
 from rooms.help import RoomHelpView, welcome_embed
-from rooms.lobby import apply_lobby_gate, gate_role_id, may_create_room
 from rooms.permissions import room_is_occupied, visibility_overwrites
 from rooms.temporary import CHECK_INTERVAL, OWNER_PERMISSIONS
 
