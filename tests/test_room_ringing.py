@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 from discord.ext import commands
 
-from bot import set_lobby
 from data.database import Database
+from rooms.commands.lobby import set_lobby
 from rooms.private import SemiRooms
 from rooms.ringing.lobby import LOBBY_PERMISSIONS
 from rooms.ringing.request import RingRequest

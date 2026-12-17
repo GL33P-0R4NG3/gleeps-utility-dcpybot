@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 
 from data.database import Database
-from rooms.commands import RoomCommands
+from rooms.commands.room import RoomCommands
 from rooms.help import RoomHelpView
 from rooms.private import SemiRooms
 from test_room_features import discord_error, permission_fixture
@@ -42,7 +42,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.ctx = Mock(author=self.owner, guild=self.channel.guild, reply=AsyncMock())
 
     async def change(self, members=None, **kwargs):
-        await self.cog.update_members(self.ctx, self.channel, members or [self.guest], **kwargs)
+        await self.cog.access.update_members(self.ctx, self.channel, members or [self.guest], **kwargs)
 
     async def test_opener_survives_restart_without_management_or_extra_overwrites(self):
         original = set(self.channel.overwrites)
@@ -139,7 +139,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.guest.guild_permissions.administrator = True
         await self.change([self.manager], management=False, enabled=True)
         self.channel.edit.assert_awaited_once()
-        _mode, row = await self.cog.managed_room(self.channel, self.guest)
+        _mode, row = await self.cog.access.managed_room(self.channel, self.guest)
         self.assertEqual(row["owner_id"], self.owner.id)
 
     async def test_admin_fix_repairs_owner_not_admin(self):
@@ -204,8 +204,8 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
 
         role = self.guest.roles[1]
         with (
-            patch("rooms.commands.commands.MemberConverter.convert", new=AsyncMock(return_value=self.guest)),
-            patch("rooms.commands.commands.RoleConverter.convert", new=AsyncMock(return_value=role)),
+            patch("discord.ext.commands.MemberConverter.convert", new=AsyncMock(return_value=self.guest)),
+            patch("discord.ext.commands.RoleConverter.convert", new=AsyncMock(return_value=role)),
         ):
             result = await self.cog.parse_members(self.ctx, "<@12>, <@&2> <@12>")
         self.assertEqual(result, [self.guest, role])

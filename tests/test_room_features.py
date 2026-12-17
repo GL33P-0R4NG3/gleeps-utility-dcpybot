@@ -17,10 +17,11 @@ from discord.ext.commands.view import StringView
 
 from data.database import Database
 from data.sql_runner import execute_sql, run_sql
-from rooms.commands import DeleteRoomView, RoomCommands
+from rooms.commands.room import RoomCommands
 from rooms.permissions import can_manage_room, visibility_overwrites
 from rooms.private import SemiRooms
 from rooms.temporary import VoiceChannels
+from rooms.views import DeleteRoomView
 from utilities.sql_console import SQLConsole, SQLModal, SQLView
 
 
@@ -435,7 +436,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         guild.get_channel.return_value = channel
         bot = Mock(db=self.db)
         bot.get_guild.return_value = guild
-        view = DeleteRoomView(RoomCommands(bot), 10, 1, 20)
+        view = DeleteRoomView(RoomCommands(bot).access, 10, 1, 20)
         interaction = Mock(user=member, response=Mock(defer=AsyncMock()), followup=Mock(send=AsyncMock()))
         await view.confirm.callback(interaction)
         channel.delete.assert_awaited_once()
@@ -605,7 +606,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("deleted", ctx.reply.await_args.args[0])
 
     async def test_lobby_command_order_and_everyone_converter(self):
-        from bot import AccessRoleConverter, set_lobby
+        from rooms.commands.lobby import AccessRoleConverter, set_lobby
 
         self.assertEqual(list(set_lobby.clean_params), ["mode", "channel", "role", "lobbychannel"])
         ctx = Mock()
@@ -624,16 +625,16 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         ctx.reply = AsyncMock()
         channel = Mock(id=20)
-        with patch("bot.apply_lobby_gate", new=AsyncMock()):
+        with patch("rooms.commands.lobby.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "temp", channel, ctx.guild.default_role)
         self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["RoomMode"], "temporary")
         ctx.guild.default_role.is_default.return_value = True
-        with patch("bot.apply_lobby_gate", new=AsyncMock()):
+        with patch("rooms.commands.lobby.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", channel, ctx.guild.default_role)
         self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["GateRoleID"], ctx.guild.default_role.id)
 
     async def test_setlobby_without_role_preserves_existing_gate_without_creating_roles(self):
-        from bot import set_lobby
+        from rooms.commands.lobby import set_lobby
 
         role = Mock(id=99)
         role.is_default.return_value = False
@@ -650,7 +651,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.get_cog.return_value.lobby.validate_configuration = AsyncMock()
         ctx.bot.db.lobbies.save = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
-        with patch("bot.apply_lobby_gate", new=AsyncMock()):
+        with patch("rooms.commands.lobby.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", Mock(id=20))
         self.assertEqual(ctx.bot.db.lobbies.save.await_args.args[2]["GateRoleID"], 99)
         ctx.guild.create_role.assert_not_awaited()
@@ -676,10 +677,10 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_deletion_timeout_keeps_room(self):
         cog = Mock(bot=Mock())
-        view = DeleteRoomView(cog, 1, 2, 3)
+        view = DeleteRoomView(cog.access, 1, 2, 3)
         view.message = Mock(edit=AsyncMock())
         await view.on_timeout()
-        cog.managed_room.assert_not_called()
+        cog.access.managed_room.assert_not_called()
         self.assertTrue(view.used)
         self.assertTrue(all(item.disabled for item in view.children))
 
@@ -693,16 +694,16 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = service
         cog = RoomCommands(bot)
-        cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
+        cog.access.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
         ctx = Mock(author=owner, guild=channel.guild, reply=AsyncMock())
-        await cog.update_members(ctx, channel, [guest], management=True, enabled=True)
+        await cog.access.update_members(ctx, channel, [guest], management=True, enabled=True)
         channel.edit.assert_awaited_once()
         overwrite = channel.edit.await_args.kwargs["overwrites"][guest]
         self.assertTrue(overwrite.manage_channels)
         self.assertTrue(overwrite.connect)
         self.assertTrue(overwrite.view_channel)
         channel.edit.reset_mock()
-        await cog.update_members(ctx, channel, [guest], management=True, enabled=False)
+        await cog.access.update_members(ctx, channel, [guest], management=True, enabled=False)
         overwrite = channel.edit.await_args.kwargs["overwrites"][guest]
         self.assertFalse(overwrite.manage_channels)
         self.assertTrue(overwrite.view_channel)
@@ -717,11 +718,11 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = SemiRooms(bot, Mock())
         cog = RoomCommands(bot)
-        cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
+        cog.access.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
         ctx = Mock(guild=channel.guild, author=owner, reply=AsyncMock())
         another = Mock(spec=discord.Member, id=40, roles=[], guild_permissions=discord.Permissions.none())
         channel.guild.members.append(another)
-        await cog.update_members(ctx, channel, [guest, another], management=False, enabled=True)
+        await cog.access.update_members(ctx, channel, [guest, another], management=False, enabled=True)
         channel.edit.assert_awaited_once()
         values = channel.edit.await_args.kwargs["overwrites"]
         for member in (guest, another):
@@ -739,9 +740,9 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = SemiRooms(bot, Mock())
         cog = RoomCommands(bot)
-        cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
+        cog.access.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
         ctx = Mock(guild=channel.guild, author=owner, reply=AsyncMock())
-        await cog.update_members(ctx, channel, [manager, guest], management=True, enabled=True)
+        await cog.access.update_members(ctx, channel, [manager, guest], management=True, enabled=True)
         values = channel.edit.await_args.kwargs["overwrites"]
         for member in (manager, guest):
             self.assertTrue(values[member].manage_channels)
@@ -749,11 +750,11 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(values[member].view_channel)
         channel.edit.reset_mock()
         with self.assertRaises(commands.BadArgument):
-            await cog.update_members(ctx, channel, [owner, guest], management=False, enabled=False)
+            await cog.access.update_members(ctx, channel, [owner, guest], management=False, enabled=False)
         channel.edit.assert_not_awaited()
-        cog.managed_room.side_effect = commands.CheckFailure("denied")
+        cog.access.managed_room.side_effect = commands.CheckFailure("denied")
         with self.assertRaises(commands.CheckFailure):
-            await cog.update_members(ctx, channel, [guest], management=False, enabled=True)
+            await cog.access.update_members(ctx, channel, [guest], management=False, enabled=True)
         channel.edit.assert_not_awaited()
 
     async def test_user_deny_revokes_manager_without_disconnect(self):
@@ -770,9 +771,9 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         bot.db.private_rooms.replace_openers = AsyncMock()
         bot.get_cog.return_value = SemiRooms(bot, Mock())
         cog = RoomCommands(bot)
-        cog.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
+        cog.access.managed_room = AsyncMock(return_value=("private", {"owner_id": owner.id, "hidden": 1}))
         ctx = Mock(guild=channel.guild, author=owner, reply=AsyncMock())
-        await cog.update_members(ctx, channel, [manager], management=False, enabled=False)
+        await cog.access.update_members(ctx, channel, [manager], management=False, enabled=False)
         permissions = channel.edit.await_args.kwargs["overwrites"][manager]
         self.assertFalse(permissions.connect)
         self.assertFalse(permissions.manage_channels)
@@ -793,10 +794,10 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_keeps_room_and_stops_confirmation(self):
         cog = Mock()
-        view = DeleteRoomView(cog, 1, 2, 3)
+        view = DeleteRoomView(cog.access, 1, 2, 3)
         interaction = Mock(response=Mock(send_message=AsyncMock()))
         await view.cancel.callback(interaction)
-        cog.managed_room.assert_not_called()
+        cog.access.managed_room.assert_not_called()
         self.assertTrue(view.used)
         self.assertTrue(view.is_finished())
 
@@ -805,8 +806,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         guild = Mock(fetch_member=AsyncMock(return_value=Mock()))
         guild.get_channel.return_value = Mock()
         cog.bot.get_guild.return_value = guild
-        cog.managed_room = AsyncMock(side_effect=commands.CheckFailure("Permission revoked."))
-        view = DeleteRoomView(cog, 1, 2, 3)
+        cog.access.managed_room = AsyncMock(side_effect=commands.CheckFailure("Permission revoked."))
+        view = DeleteRoomView(cog.access, 1, 2, 3)
         interaction = Mock(user=Mock(id=1), response=Mock(defer=AsyncMock()), followup=Mock(send=AsyncMock()))
         await view.confirm.callback(interaction)
         guild.get_channel.return_value.delete.assert_not_called()

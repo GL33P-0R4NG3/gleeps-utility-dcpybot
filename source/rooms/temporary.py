@@ -144,7 +144,7 @@ class VoiceChannels(commands.Cog):
             name = name.replace("%num%", str(number))
         name = name.replace("%randnum%", str(randint(0, 999999)).zfill(6))
         if not name.strip() or len(name) > 100:
-            raise ValueError("Expanded channel name must contain 1â€“100 characters")
+            raise ValueError("Expanded channel name must contain 1–100 characters")
         channel = await guild.create_voice_channel(
             name=name,
             category=lobby_channel.category,
