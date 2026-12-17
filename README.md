@@ -126,7 +126,8 @@ For a new lobby, the optional `role` controls who can **create** rooms. It defau
 | [`rooms/`](source/rooms) | Temporary and private room lifecycles, access changes, and deletion confirmations |
 | [`rooms/commands/`](source/rooms/commands) | The `/room` command tree and `/setlobby` setup, including rollback if configuration fails |
 | [`rooms/ringing/`](source/rooms/ringing) | Doorbell requests, waiting lobby setup, eligibility checks, and Discord buttons and dialogs |
-| [`music/`](source/music) | Playback commands, queue state, live views, YouTube lookup, and audio buffering |
+| [`music/`](source/music) | Queue state, live views, YouTube lookup, and audio buffering |
+| [`music/commands/`](source/music/commands) | Playback controls and role settings in [`playback.py`](source/music/commands/playback.py), plus `/queue list` and `/queue clear` in [`queue.py`](source/music/commands/queue.py) |
 | [`data/`](source/data) | SQLite connection settings, schema migrations, backups, and [repositories for each feature](source/data/repositories) |
 | [`utilities/`](source/utilities) | Owner-only tools for voice sessions and database diagnostics |
 
