@@ -1,5 +1,9 @@
 # Gleep’s Utility Bot
 
+[![CI](https://github.com/GL33P-0R4NG3/gleeps-utility-dcpybot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GL33P-0R4NG3/gleeps-utility-dcpybot/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)](pyproject.toml)
+[![MIT License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
 I built this bot for my own Discord server. When I find myself doing something repeatedly or wish we could do something directly in Discord, I turn it into a bot command. That’s how a private room with a doorbell and a shared YouTube player ended up in the same project.
 
 The bot runs on Python 3.11+ with discord.py and SQLite. See the [installation guide](#installation) to get started.
@@ -123,11 +127,15 @@ For a new lobby, the optional `role` controls who can **create** rooms. It defau
 
 Keep the working directory consistent across restarts. The default database (`utility_bot.db`) and rotating log file (`logs/utility_bot.log`) are relative to that directory. Set `BOT_LOG_DIR` and `BOT_LOG_LEVEL` in `.env` to customize logging.
 
-## Tests
+## Development checks
 
-Run the automated tests from the repository root. They cover room cleanup, permissions, doorbell requests, command registration, and music playback using simulated Discord interactions.
+GitHub Actions runs the test suite on Python 3.11 through 3.14 for pushes and pull requests. The tests use temporary databases and simulated Discord interactions to cover lobby setup and rollback, room cleanup, permissions, doorbell requests, and music playback. You can run them without a bot token or a live server.
+
+Run the same checks from the repository root. The lockfile includes Ruff as a development dependency.
 
 ```sh
+uv run --locked ruff check source tests
+uv run --locked ruff format --check source tests
 uv run --locked python -m unittest discover -s tests -q
 ```
 
