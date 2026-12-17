@@ -11,7 +11,8 @@ import discord
 from discord.ext import commands
 
 from data.database import Database
-from music.commands import Music
+from music.commands.playback import Music
+from music.commands.queue import QueueCommands
 from music.playback import MusicAudio, Request, Track, wait_for_voice_encryption
 from music.queue import Session, next_track
 from music.views import QueueView
@@ -154,7 +155,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             with (
                 self.subTest(missing=missing),
                 patch(
-                    "music.commands.shutil.which",
+                    "music.commands.playback.shutil.which",
                     side_effect=lambda tool, missing=missing: None if tool in missing else tool,
                 ),
             ):
@@ -180,10 +181,12 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         ctx.author.voice.channel = Mock(spec=discord.VoiceChannel)
         voice = Mock(channel=ctx.author.voice.channel)
         session = cog.sessions[ctx.guild.id] = Session(voice)
-        with patch("music.commands.shutil.which", return_value=None):
+        with patch("music.commands.playback.shutil.which", return_value=None):
             await cog.play.callback(cog, ctx, query="song")
         self.assertFalse(session.pending)
-        with patch("music.commands.shutil.which", side_effect=lambda tool: None if tool == "deno" else tool):
+        with patch(
+            "music.commands.playback.shutil.which", side_effect=lambda tool: None if tool == "deno" else tool
+        ):
             with self.assertLogs("music", level="WARNING") as logs:
                 await cog.cog_load()
             self.assertIn("Deno", logs.output[0])
@@ -204,7 +207,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         voice.is_playing.return_value = voice.is_paused.return_value = False
         voice.play.side_effect = lambda source, after: after(None)
         with (
-            patch("music.commands.shutil.which", return_value="tool"),
+            patch("music.commands.playback.shutil.which", return_value="tool"),
             patch(
                 "music.playback.resolve_track",
                 new_callable=AsyncMock,
@@ -240,6 +243,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_limit_and_live_positions(self):
         cog = Music()
+        queue = QueueCommands(cog)
         ctx = Mock(reply=AsyncMock())
         ctx.author.guild_permissions.administrator = True
         session = cog.sessions[ctx.guild.id] = Session(Mock())
@@ -248,15 +252,15 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(session.enqueue(Request("overflow", ctx.channel)))
         session.remove([1])  # Former #2 becomes #1.
         self.assertTrue(session.enqueue(Request("tail", ctx.channel)))
-        await cog.queue_clear.callback(cog, ctx, positions="1,3,3")
+        await queue.queue_clear.callback(queue, ctx, positions="1,3,3")
         self.assertEqual([r.query for r in list(session.pending.values())[:2]], ["song 3", "song 5"])
-        await cog.queue_clear.callback(cog, ctx, positions="1,1000")
+        await queue.queue_clear.callback(queue, ctx, positions="1,1000")
         self.assertEqual(len(session.pending), 998)
         view = QueueView(session, 1, 1)
         self.assertIn("**#1** \u00b7 song 3", view.render().fields[1].value)
         view.page = 100
         self.assertIn("tail", view.render().fields[-1].value)
-        await cog.queue_clear.callback(cog, ctx, positions="all")
+        await queue.queue_clear.callback(queue, ctx, positions="all")
         self.assertEqual(len(session.pending), 0)
         self.assertIn("Page 1/1", view.render().footer.text)
         view.stop()

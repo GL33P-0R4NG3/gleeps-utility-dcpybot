@@ -26,6 +26,11 @@ class HybridCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(private)
         self.assertIs(self.bot.get_command("room semi"), private)
 
+    async def test_queue_commands_share_the_registered_playback_session(self):
+        music = self.bot.get_command("play").cog
+        for name in ("queue list", "queue clear"):
+            self.assertIs(self.bot.get_command(name).cog.music, music)
+
     async def test_tree_contains_every_custom_command(self):
         payloads = {cmd.name: cmd.to_dict(self.bot.tree) for cmd in self.bot.tree.get_commands()}
         self.assertEqual(

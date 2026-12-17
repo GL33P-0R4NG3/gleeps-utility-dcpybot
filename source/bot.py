@@ -6,7 +6,8 @@ import discord
 from discord.ext import commands
 
 from data.database import Database
-from music.commands import Music
+from music.commands.playback import Music
+from music.commands.queue import QueueCommands
 from rooms.commands.lobby import set_lobby
 from rooms.commands.room import RoomCommands
 from rooms.help import RoomHelpView
@@ -46,7 +47,9 @@ class UtilityBot(commands.Bot):
         await self.add_cog(RoomCommands(self))
         await self.add_cog(SQLConsole(self))
         await self.add_cog(IdleVoice())
-        await self.add_cog(Music())
+        music = Music()
+        await self.add_cog(music)
+        await self.add_cog(QueueCommands(music))
         self.add_command(set_lobby.copy())
         synced = await self.tree.sync()
         log.info("Slash commands registered count=%s", len(synced))
