@@ -548,21 +548,23 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         converter = AccessRoleConverter()
         self.assertIs(await converter.convert(ctx, "everyone"), ctx.guild.default_role)
         self.assertIs(await converter.convert(ctx, "@everyone"), ctx.guild.default_role)
-        ctx.bot.db.get_lobby = AsyncMock(return_value={})
+        ctx.bot.db.get_lobby = AsyncMock(return_value={"settings_json": {}})
         ctx.bot.db.list_lobbies = AsyncMock(return_value=[])
-        ctx.bot.get_cog.return_value.configure = AsyncMock(return_value=Mock(mention="#lobby"))
+        ctx.bot.get_cog.return_value.lock.return_value = asyncio.Lock()
+        ctx.bot.get_cog.return_value.prepare_lobby = AsyncMock(return_value=Mock(id=40, mention="#lobby"))
+        ctx.bot.get_cog.return_value.usage_message = AsyncMock()
         ctx.bot.get_cog.return_value.validate_configuration = AsyncMock()
-        ctx.bot.db.update_lobby_setting = AsyncMock()
+        ctx.bot.db.set_lobby = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         ctx.reply = AsyncMock()
         channel = Mock(id=20)
         with patch("utility_bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "temp", channel, ctx.guild.default_role)
-        ctx.bot.db.update_lobby_setting.assert_any_await(ctx.guild.id, 20, "RoomMode", "temporary")
+        self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["RoomMode"], "temporary")
         ctx.guild.default_role.is_default.return_value = True
         with patch("utility_bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", channel, ctx.guild.default_role)
-        ctx.bot.db.update_lobby_setting.assert_any_await(ctx.guild.id, 20, "GateRoleID", ctx.guild.default_role.id)
+        self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["GateRoleID"], ctx.guild.default_role.id)
 
     async def test_setlobby_without_role_preserves_existing_gate_without_creating_roles(self):
         from utility_bot import set_lobby
@@ -573,13 +575,15 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.guild.create_role = AsyncMock()
         ctx.bot.db.get_lobby = AsyncMock(return_value={"settings_json": {"GateRoleID": 99}})
         ctx.bot.db.list_lobbies = AsyncMock(return_value=[])
-        ctx.bot.get_cog.return_value.configure = AsyncMock(return_value=Mock(mention="#lobby"))
+        ctx.bot.get_cog.return_value.lock.return_value = asyncio.Lock()
+        ctx.bot.get_cog.return_value.prepare_lobby = AsyncMock(return_value=Mock(id=40, mention="#lobby"))
+        ctx.bot.get_cog.return_value.usage_message = AsyncMock()
         ctx.bot.get_cog.return_value.validate_configuration = AsyncMock()
-        ctx.bot.db.update_lobby_setting = AsyncMock()
+        ctx.bot.db.set_lobby = AsyncMock()
         ctx.bot.get_cog.return_value.sync_lobby_locks = AsyncMock()
         with patch("utility_bot.apply_lobby_gate", new=AsyncMock()):
             await set_lobby.callback(ctx, "semi", Mock(id=20))
-        ctx.bot.db.update_lobby_setting.assert_any_await(ctx.guild.id, 20, "GateRoleID", 99)
+        self.assertEqual(ctx.bot.db.set_lobby.await_args.args[2]["GateRoleID"], 99)
         ctx.guild.create_role.assert_not_awaited()
 
     async def test_semi_parser_treats_whole_input_as_name(self):

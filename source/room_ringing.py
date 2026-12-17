@@ -1,5 +1,6 @@
 """Doorbell requests from a public waiting room to occupied private rooms."""
 import asyncio
+from copy import deepcopy
 import logging
 import time
 from types import SimpleNamespace
@@ -316,60 +317,50 @@ class RoomRinging(commands.Cog):
                 continue
             await self.bot.db.delete_ring_cleanup(message_id)
 
-    async def configure(self, guild, creation_channel, lobbychannel=None):
-        """Reuse a recorded waiting room; create one only when none exists."""
-        async with self.bot.get_cog("SemiRooms").lock(("ring-config", guild.id)):
-            rows = await self.bot.db.list_lobbies(guild.id)
-            creation_ids = {row["lobby_id"] for row in rows} | {creation_channel.id}
-            if lobbychannel is None:
-                current = next((row for row in rows if row["lobby_id"] == creation_channel.id), None)
-                candidates = [current] if current else []
-                candidates += [row for row in rows if row is not current]
-                for row in candidates:
-                    lobby_id = row["settings_json"].get("RingLobbyID")
-                    if lobby_id is None:
-                        continue
-                    try:
-                        existing = await guild.fetch_channel(lobby_id)
-                    except discord.NotFound:
-                        continue
-                    if row is current or existing.category_id == creation_channel.category_id:
-                        lobbychannel = existing
-                        break
-            created = False
-            if lobbychannel is not None:
-                if lobbychannel.guild.id != guild.id or not isinstance(lobbychannel, discord.VoiceChannel):
-                    raise commands.BadArgument("Choose a voice lobby in this server.")
-                if lobbychannel.id in creation_ids:
-                    raise commands.BadArgument("The waiting lobby must be separate from room-creation channels.")
-                if (await self.bot.db.get_semi_room(guild.id, lobbychannel.id)
-                        or await self.bot.db.get_voice_channel(guild.id, lobbychannel.id)):
-                    raise commands.BadArgument("A managed room cannot also be the waiting lobby.")
-                lobbychannel = await guild.fetch_channel(lobbychannel.id)
-                overwrites = lobbychannel.overwrites
-                for overwrite in overwrites.values():
-                    for name in LOBBY_PERMISSIONS:
-                        if getattr(overwrite, name) is False:
-                            setattr(overwrite, name, None)
-                overwrites.setdefault(guild.default_role, discord.PermissionOverwrite()).update(**LOBBY_PERMISSIONS)
-                await lobbychannel.edit(overwrites=overwrites, reason="Open the doorbell waiting lobby to everyone")
-            else:
-                lobbychannel = await guild.create_voice_channel(
-                    "🛎️ Lobby", category=creation_channel.category,
-                    overwrites={guild.default_role: discord.PermissionOverwrite(**LOBBY_PERMISSIONS)},
-                    reason="Private-room doorbell waiting lobby")
-                created = True
-            try:
-                await self.bot.db.update_lobby_setting(guild.id, creation_channel.id, "RingLobbyID", lobbychannel.id)
-            except Exception:
-                if created:
-                    await lobbychannel.delete(reason="Roll back unrecorded waiting lobby")
-                raise
-            try:
-                await self.usage_message(lobbychannel)
-            except discord.HTTPException:
-                log.warning("Could not send waiting-lobby help channel_id=%s", lobbychannel.id)
-            return lobbychannel
+    async def prepare_lobby(self, guild, creation_channel, lobbychannel, rollback):
+        """Prepare Discord changes under the caller's guild lock, before committing settings."""
+        rows = await self.bot.db.list_lobbies(guild.id)
+        creation_ids = {row["lobby_id"] for row in rows} | {creation_channel.id}
+        if lobbychannel is None:
+            current = next((row for row in rows if row["lobby_id"] == creation_channel.id), None)
+            candidates = [current] if current else []
+            candidates += [row for row in rows if row is not current]
+            for row in candidates:
+                lobby_id = row["settings_json"].get("RingLobbyID")
+                if lobby_id is None:
+                    continue
+                try:
+                    existing = await guild.fetch_channel(lobby_id)
+                except discord.NotFound:
+                    continue
+                if row is current or existing.category_id == creation_channel.category_id:
+                    lobbychannel = existing
+                    break
+        if lobbychannel is not None:
+            if lobbychannel.guild.id != guild.id or not isinstance(lobbychannel, discord.VoiceChannel):
+                raise commands.BadArgument("Choose a voice lobby in this server.")
+            if lobbychannel.id in creation_ids:
+                raise commands.BadArgument("The waiting lobby must be separate from room-creation channels.")
+            if (await self.bot.db.get_semi_room(guild.id, lobbychannel.id)
+                    or await self.bot.db.get_voice_channel(guild.id, lobbychannel.id)):
+                raise commands.BadArgument("A managed room cannot also be the waiting lobby.")
+            lobbychannel = await guild.fetch_channel(lobbychannel.id)
+            original = lobbychannel.overwrites
+            overwrites = {target: deepcopy(value) for target, value in original.items()}
+            for overwrite in overwrites.values():
+                for name in LOBBY_PERMISSIONS:
+                    if getattr(overwrite, name) is False:
+                        setattr(overwrite, name, None)
+            overwrites.setdefault(guild.default_role, discord.PermissionOverwrite()).update(**LOBBY_PERMISSIONS)
+            await lobbychannel.edit(overwrites=overwrites, reason="Open the doorbell waiting lobby to everyone")
+            rollback.push_async_callback(lobbychannel.edit, overwrites=original, reason="Restore waiting lobby")
+        else:
+            lobbychannel = await guild.create_voice_channel(
+                "🛎️ Lobby", category=creation_channel.category,
+                overwrites={guild.default_role: discord.PermissionOverwrite(**LOBBY_PERMISSIONS)},
+                reason="Private-room doorbell waiting lobby")
+            rollback.push_async_callback(lobbychannel.delete, reason="Roll back unrecorded waiting lobby")
+        return lobbychannel
 
     async def usage_message(self, lobbychannel):
         """Reuse the recorded guide, preserving its wording; recreate it if deleted."""

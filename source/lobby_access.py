@@ -28,7 +28,7 @@ def lobby_overwrites(channel, role):
     return overwrites
 
 
-async def apply_lobby_gate(guild, lobby_id, settings):
+async def apply_lobby_gate(guild, lobby_id, settings, *, rollback=None):
     role_id = gate_role_id(settings)
     if role_id is None:
         return
@@ -40,5 +40,8 @@ async def apply_lobby_gate(guild, lobby_id, settings):
     overwrites = lobby_overwrites(channel, role)
     if guild.get_role(role_id) is None:
         overwrites.pop(role, None)
-    if overwrites != channel.overwrites:
+    original = channel.overwrites
+    if overwrites != original:
         await channel.edit(overwrites=overwrites, reason="Enforce room-creation role gate")
+        if rollback is not None:
+            rollback.push_async_callback(channel.edit, overwrites=original, reason="Restore previous lobby gate")

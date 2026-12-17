@@ -401,16 +401,14 @@ class DBHelper:
         lobby_id: int,
         settings_json: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """
-        Insert a lobby for a given channel.
-        The lobby_id is the existing Discord channel identifier.
-        """
+        """Save the complete configuration without replacing the parent of existing rooms."""
         settings = json.dumps(normalize_settings(settings_json or {}))
         async with self.connect() as db:
-            cursor = await db.execute(
+            await db.execute(
                 """
                 INSERT INTO lobbies (guild_id, lobby_id, settings_json)
                 VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, lobby_id) DO UPDATE SET settings_json = excluded.settings_json
                 """,
                 (guild_id, lobby_id, settings),
             )

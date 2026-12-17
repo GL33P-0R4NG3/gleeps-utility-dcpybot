@@ -12,6 +12,7 @@ from discord.ext import commands
 from data.db_helper import DBHelper
 from room_ringing import RoomRinging, RingRequest, IgnoreReasonModal, RingConfirmation, LOBBY_PERMISSIONS
 from semi_rooms import SemiRooms
+from utility_bot import set_lobby
 from test_room_features import permission_fixture, discord_error
 
 
@@ -217,10 +218,48 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(commands.BadArgument, "Move Members"):
             await self.service.validate(self.guest, 20)
 
+    async def configure_lobby(self, waiting=None):
+        self.ctx.bot = self.bot
+        self.bot.get_cog.side_effect = {"SemiRooms": self.semi, "RoomRinging": self.service}.get
+        self.semi.sync_lobby_locks = AsyncMock()
+        self.creation.overwrites = {}
+        self.creation.edit = AsyncMock()
+        self.guild.get_role.return_value = self.role
+        await set_lobby.callback(self.ctx, "semi", self.creation, self.role, waiting)
+
+    async def test_failed_waiting_room_setup_restores_gate_and_does_not_create_row(self):
+        await self.db.delete_lobby(1, 30)
+        self.guild.create_voice_channel.side_effect = discord_error(discord.Forbidden)
+        with self.assertRaises(discord.Forbidden):
+            await self.configure_lobby()
+        self.assertIsNone(await self.db.get_lobby(1, 30))
+        self.assertEqual(self.creation.edit.await_count, 2)
+        self.assertEqual(self.creation.edit.await_args.kwargs["overwrites"], {})
+
+    async def test_failed_save_restores_existing_waiting_permissions_and_settings(self):
+        before = await self.db.get_lobby(1, 30)
+        self.lobby.overwrites = {self.guest: discord.PermissionOverwrite(connect=False)}
+        with patch.object(self.db, "set_lobby", side_effect=RuntimeError("save failed")):
+            with self.assertRaisesRegex(RuntimeError, "save failed"):
+                await self.configure_lobby()
+        self.assertEqual(await self.db.get_lobby(1, 30), before)
+        self.assertEqual(self.lobby.edit.await_count, 2)
+        self.assertIs(self.lobby.edit.await_args.kwargs["overwrites"][self.guest].connect, False)
+        self.lobby.delete.assert_not_awaited()
+        self.lobby.send.assert_not_awaited()
+
+    async def test_failed_save_removes_only_new_waiting_channel(self):
+        await self.db.update_lobby_setting(1, 30, "RingLobbyID", 99)
+        with patch.object(self.db, "set_lobby", side_effect=RuntimeError("save failed")):
+            with self.assertRaisesRegex(RuntimeError, "save failed"):
+                await self.configure_lobby()
+        self.lobby.delete.assert_awaited_once()
+        row = await self.db.get_lobby(1, 30)
+        self.assertEqual(row["settings_json"]["RingLobbyID"], 99)
+
     async def test_setup_reuses_lobby_and_opens_restricted_overwrites(self):
         self.lobby.overwrites = {self.guest: discord.PermissionOverwrite(connect=False, speak=False, manage_channels=True)}
-        result = await self.service.configure(self.guild, self.creation)
-        self.assertIs(result, self.lobby)
+        await self.configure_lobby()
         self.assertIn("/room ring", self.lobby.send.await_args.args[0])
         self.assertNotIn("delete_after", self.lobby.send.await_args.kwargs)
         self.guild.create_voice_channel.assert_not_awaited()
@@ -232,18 +271,18 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_setup_creates_and_persists_missing_lobby(self):
         await self.db.update_lobby_setting(1, 30, "RingLobbyID", 99)
-        await self.service.configure(self.guild, self.creation)
+        await self.configure_lobby()
         self.guild.create_voice_channel.assert_awaited_once()
         self.assertEqual(self.guild.create_voice_channel.await_args.args[0], "🛎️ Lobby")
         row = await self.db.get_lobby(1, 30)
         self.assertEqual(row["settings_json"]["RingLobbyID"], 40)
-        await self.service.configure(self.guild, self.creation)
+        await self.configure_lobby()
         self.guild.create_voice_channel.assert_awaited_once()
 
     async def test_setup_rejects_rooms_and_creation_lobbies(self):
         for channel in (self.creation, self.room):
             with self.assertRaises(commands.BadArgument):
-                await self.service.configure(self.guild, self.creation, channel)
+                await self.configure_lobby(channel)
         self.lobby.edit.assert_not_awaited()
 
     async def test_join_pings_in_lobby_without_dm_or_repeated_instructions(self):

@@ -1,5 +1,6 @@
 """Bot composition and Discord command entry points."""
 import logging
+from contextlib import AsyncExitStack
 
 import discord
 from discord.ext import commands
@@ -105,28 +106,42 @@ async def set_lobby(ctx: commands.Context, mode: str, channel: discord.VoiceChan
         raise commands.BadArgument("A doorbell lobby is only used with Private mode.")
     if lobbychannel is not None and lobbychannel.id == channel.id:
         raise commands.BadArgument("The waiting lobby must be separate from the creation channel.")
-    configured = await ctx.bot.db.list_lobbies(ctx.guild.id)
-    if any(row["settings_json"].get("RingLobbyID") == channel.id for row in configured):
-        raise commands.BadArgument("That channel is a waiting lobby. Choose a separate creation channel.")
-    if mode == "semi":
-        await ctx.bot.get_cog("RoomRinging").validate_configuration(ctx.guild, channel, lobbychannel)
-    existing = await ctx.bot.db.get_lobby(ctx.guild.id, channel.id)
-    if role is None:
-        from lobby_access import gate_role_id
-        previous = gate_role_id(existing["settings_json"]) if existing else None
-        role = ctx.guild.get_role(previous) if previous else ctx.guild.default_role
+    rooms = ctx.bot.get_cog("SemiRooms")
+    ringing = ctx.bot.get_cog("RoomRinging")
+    async with rooms.lock(("lobbies", ctx.guild.id)):
+        configured = await ctx.bot.db.list_lobbies(ctx.guild.id)
+        if any(row["settings_json"].get("RingLobbyID") == channel.id for row in configured):
+            raise commands.BadArgument("That channel is a waiting lobby. Choose a separate creation channel.")
+        if mode == "semi":
+            await ringing.validate_configuration(ctx.guild, channel, lobbychannel)
+        existing = await ctx.bot.db.get_lobby(ctx.guild.id, channel.id)
         if role is None:
-            raise commands.BadArgument("The previous gate role was deleted. Choose an existing role or everyone.")
-    if existing is None:
-        settings = await ctx.bot.db.get_settings_guild(ctx.guild.id)
-        await ctx.bot.db.set_lobby(ctx.guild.id, channel.id, settings)
-    await ctx.bot.db.update_lobby_setting(ctx.guild.id, channel.id, "RoomMode", mode)
-    await ctx.bot.db.update_lobby_setting(ctx.guild.id, channel.id, "GateRoleID", role.id)
-    waiting = None
-    if mode == "semi":
-        waiting = await ctx.bot.get_cog("RoomRinging").configure(ctx.guild, channel, lobbychannel)
-    await apply_lobby_gate(ctx.guild, channel.id, {"GateRoleID": role.id})
-    await ctx.bot.get_cog("SemiRooms").sync_lobby_locks(ctx.guild)
+            from lobby_access import gate_role_id
+            previous = gate_role_id(existing["settings_json"]) if existing else None
+            role = ctx.guild.get_role(previous) if previous else ctx.guild.default_role
+            if role is None:
+                raise commands.BadArgument("The previous gate role was deleted. Choose an existing role or everyone.")
+        settings = (existing["settings_json"].copy() if existing is not None
+                    else await ctx.bot.db.get_settings_guild(ctx.guild.id))
+        settings.update(RoomMode=mode, GateRoleID=role.id)
+        waiting = None
+        # Discord and SQLite cannot share a transaction. Undo completed Discord edits
+        # in reverse order if a later operation fails before the single database write.
+        async with AsyncExitStack() as rollback:
+            await apply_lobby_gate(ctx.guild, channel.id, settings, rollback=rollback)
+            if mode == "semi":
+                waiting = await ringing.prepare_lobby(ctx.guild, channel, lobbychannel, rollback)
+                if settings.get("RingLobbyID") != waiting.id:
+                    settings.pop("RingHelpMessageID", None)
+                settings["RingLobbyID"] = waiting.id
+            await ctx.bot.db.set_lobby(ctx.guild.id, channel.id, settings)
+            rollback.pop_all()
+    if waiting is not None:
+        try:
+            await ringing.usage_message(waiting)
+        except Exception:
+            log.exception("Could not send waiting-lobby help channel_id=%s", waiting.id)
+    await rooms.sync_lobby_locks(ctx.guild)
     log.info("Lobby configured guild_id=%s channel_id=%s mode=%s", ctx.guild.id, channel.id, mode)
     access = ("Everyone may enter this lobby and create a room." if role.is_default()
               else f"Only members with {role.mention} may enter this lobby and create a room.")
