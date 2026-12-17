@@ -1,381 +1,18 @@
-"""Queued YouTube playback with per-server role access."""
+"""Discord music commands, access checks and the lifetime of each guild's voice connection."""
 
 import asyncio
-import json
 import logging
 import re
 import shutil
-import subprocess
-import threading
-from collections import deque
-from dataclasses import dataclass, field
-from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
-from weakref import WeakSet, WeakValueDictionary
+from weakref import WeakValueDictionary
 
 import discord
 from discord.ext import commands
 
-from music_queue_view import QueueView
-
-
-def youtube_query(text):
-    text = text.strip().strip("<>")
-    if not text or len(text) > 500 or any(ord(c) < 32 for c in text):
-        raise commands.BadArgument("Enter a YouTube link or a song name of up to 500 characters.")
-    if text.startswith(("www.youtube.com/", "youtube.com/", "youtu.be/", "music.youtube.com/")):
-        text = "https://" + text
-    if "://" not in text:
-        return "ytsearch1:" + text
-    try:
-        url = urlsplit(text)
-        host = url.hostname
-    except ValueError:
-        raise commands.BadArgument("That YouTube link is invalid.")
-    video = ""
-    if host == "youtu.be":
-        video = url.path.strip("/")
-    elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
-        if url.path == "/watch":
-            video = parse_qs(url.query).get("v", [""])[0]
-        elif url.path.startswith(("/shorts/", "/live/", "/embed/")):
-            video = url.path.rsplit("/", 1)[-1]
-    if url.scheme not in {"http", "https"} or not re.fullmatch(r"[\w-]{11}", video, re.ASCII):
-        raise commands.BadArgument("Use a YouTube video link or search by song name.")
-    return "https://www.youtube.com/watch?v=" + video
-
-
-COOKIE_FILE = Path(__file__).resolve().parents[2] / "yt-cookies.txt"
-AUDIO_FORMAT = "bestaudio[protocol=https]/best[protocol=https]/bestaudio[protocol^=m3u8]/best[protocol^=m3u8]"
-
-
-def cookie_options():
-    return ["--cookies", str(COOKIE_FILE)] if COOKIE_FILE.is_file() else []
-
-
-async def resolve_track(query):
-    cookie_args = cookie_options()
-    process = await asyncio.create_subprocess_exec(
-        "yt-dlp",
-        "--ignore-config",
-        "--no-playlist",
-        "--no-progress",
-        *cookie_args,
-        "--encoding",
-        "utf-8",
-        "-f",
-        AUDIO_FORMAT,
-        "--check-formats",
-        "--print",
-        "%(.{title,id,format_id,acodec,protocol})j",
-        "--",
-        query,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        output, diagnostics = await asyncio.wait_for(process.communicate(), 45)
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-    if process.returncode:
-        if b"403" in diagnostics and b"forbidden" in diagnostics.lower():
-            raise commands.CommandError("YouTube refused the media request (HTTP 403).")
-        if cookie_args:
-            # Cookie parser errors can quote malformed rows, including session values.
-            if b"confirm" in diagnostics.lower() and b"bot" in diagnostics.lower():
-                raise commands.CommandError(
-                    "YouTube still requires verification with the configured cookies."
-                )
-            raise commands.CommandError(
-                "Authenticated YouTube lookup failed. Check the cookie file and video on the server."
-            )
-        lines = diagnostics.decode("utf-8", errors="replace").splitlines()
-        detail = next(
-            (line for line in reversed(lines) if line.startswith("ERROR:")),
-            next(iter(reversed(lines)), "No diagnostic was returned."),
-        )
-        # Media URLs can contain signed parameters; keep them out of replies and logs.
-        detail = re.sub(r"https?://\S+", "[link]", detail)[:500]
-        logging.getLogger(__name__).warning("YouTube lookup failed (exit %s): %s", process.returncode, detail)
-        raise commands.CommandError(f"YouTube lookup failed. {discord.utils.escape_markdown(detail)}")
-    if not output.strip():
-        raise commands.CommandError("No YouTube video matched that search.")
-    track = json.loads(output)
-    logging.getLogger(__name__).info(
-        "Selected YouTube audio format=%s codec=%s protocol=%s",
-        track.get("format_id"),
-        track.get("acodec"),
-        track.get("protocol"),
-    )
-    return track["title"], track["id"], track["format_id"]
-
-
-class MusicAudio(discord.FFmpegOpusAudio):
-    """Keep up to three seconds of encoded audio ahead of Discord's player."""
-
-    buffer_frames = 150  # FFmpeg's Opus output uses 20 ms packets.
-
-    def __init__(self, *args, **kwargs):
-        self.frames_read = 0
-        self._packets = deque()
-        self._condition = threading.Condition()
-        self._finished = False
-        self._closed = False
-        self._read_error = None
-        super().__init__(*args, **kwargs)
-        threading.Thread(target=self._fill_buffer, name="music-prebuffer", daemon=True).start()
-
-    def _fill_buffer(self):
-        try:
-            while True:
-                with self._condition:
-                    self._condition.wait_for(lambda: self._closed or len(self._packets) < self.buffer_frames)
-                    if self._closed:
-                        return
-                packet = super().read()
-                if not packet:
-                    return
-                if packet.startswith((b"OpusHead", b"OpusTags")):
-                    continue
-                with self._condition:
-                    if self._closed:
-                        return
-                    self._packets.append(packet)
-                    self._condition.notify_all()
-        except Exception as exc:
-            with self._condition:
-                self._read_error = exc
-        finally:
-            with self._condition:
-                self._finished = True
-                self._condition.notify_all()
-
-    def prime(self):
-        with self._condition:
-            self._condition.wait_for(
-                lambda: self._finished or self._closed or len(self._packets) >= self.buffer_frames
-            )
-            return bool(self._packets) and not self._closed
-
-    def read(self):
-        with self._condition:
-            self._condition.wait_for(lambda: self._packets or self._finished or self._closed)
-            if self._closed:
-                return b""
-            if not self._packets:
-                if self._read_error:
-                    raise self._read_error
-                return b""
-            packet = self._packets.popleft()
-            self.frames_read += 1
-            self._condition.notify_all()
-            return packet
-
-    def cleanup(self):
-        with self._condition:
-            if self._closed:
-                return
-            self._closed = True
-            self._packets.clear()
-            self._condition.notify_all()
-        super().cleanup()
-
-
-def stream_track(video_id, format_id):
-    # Let the extractor handle authenticated HTTP requests. FFmpeg receives media bytes.
-    return subprocess.Popen(
-        [
-            "yt-dlp",
-            "--ignore-config",
-            "--no-playlist",
-            "--quiet",
-            "--no-progress",
-            *cookie_options(),
-            "--downloader",
-            "native",
-            "-f",
-            format_id,
-            "-o",
-            "-",
-            "--",
-            f"https://www.youtube.com/watch?v={video_id}",
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-
-
-async def wait_for_voice_encryption(voice, timeout=15):
-    # discord.py 2.7 checks this same internal state when encrypting an Opus frame.
-    connection = voice._connection
-    try:
-        async with asyncio.timeout(timeout):
-            while voice.is_connected() and connection.dave_protocol_version and not connection.can_encrypt:
-                await asyncio.sleep(0.1)
-    except TimeoutError:
-        return False
-    return voice.is_connected()
-
-
-def log_voice_state(phase, voice, source):
-    # discord.py 2.7 exposes DAVE readiness on its connection, not on VoiceClient.
-    connection = getattr(voice, "_connection", None)
-    logging.getLogger(__name__).info(
-        "Voice playback %s guild=%s frames_read=%s transport=%s dave_version=%s dave_ready=%s",
-        phase,
-        voice.guild.id,
-        source.frames_read,
-        voice.mode,
-        getattr(connection, "dave_protocol_version", None),
-        getattr(connection, "can_encrypt", None),
-    )
-
-
-IDLE_TIMEOUT = 3600
-QUEUE_LIMIT = 1000
-
-
-@dataclass
-class Request:
-    query: str
-    chat: discord.abc.Messageable
-    id: int = 0
-
-    async def report(self, message):
-        try:
-            await self.chat.send(message, allowed_mentions=discord.AllowedMentions.none())
-        except discord.HTTPException:
-            logging.getLogger(__name__).warning("Could not post music status in the request channel")
-
-
-@dataclass
-class Track:
-    request: Request
-    title: str
-    download: subprocess.Popen
-    source: MusicAudio
-    playing: bool = False
-    skipped: bool = False
-
-    def close(self):
-        if self.download.poll() is None:
-            self.download.kill()
-        self.download.wait()
-        if not self.playing:  # The voice player owns source cleanup after play().
-            self.source.cleanup()
-        self.download.stdout.close()
-
-
-async def prepare_track(request):
-    title, video_id, format_id = await resolve_track(youtube_query(request.query))
-    download = stream_track(video_id, format_id)
-    try:
-        source = MusicAudio(download.stdout, pipe=True, options="-map 0:a:0 -vn")
-    except BaseException:
-        download.kill()
-        download.wait()
-        download.stdout.close()
-        raise
-    track = Track(request, title, download, source)
-    try:
-        if not await asyncio.wait_for(asyncio.to_thread(source.prime), 25):
-            raise commands.CommandError("YouTube returned no playable audio.")
-        return track
-    except BaseException:
-        await asyncio.to_thread(track.close)
-        raise
-
-
-@dataclass
-class Session:
-    voice: discord.VoiceClient
-    pending: dict[int, Request] = field(default_factory=dict)
-    last_id: int = 0
-    current: Track | None = None
-    changed: asyncio.Event = field(default_factory=asyncio.Event)
-    views: WeakSet = field(default_factory=WeakSet)
-    worker: asyncio.Task | None = None
-    closing: bool = False
-    playing: bool = False
-    waiting: bool = False
-    pause_timer: asyncio.TimerHandle | None = None
-    idle_timer: asyncio.TimerHandle | None = None
-
-    def notify(self):
-        self.changed.set()
-        self.changed = asyncio.Event()
-        for view in list(self.views):
-            view.refresh()
-
-    def enqueue(self, request):
-        if len(self.pending) >= QUEUE_LIMIT:
-            return False
-        self.cancel_idle()
-        self.last_id += 1
-        request.id = self.last_id
-        self.pending[request.id] = request
-        self.notify()
-        return True
-
-    def remove(self, ids):
-        removed = 0
-        for entry_id in ids:
-            if self.pending.pop(entry_id, None) is not None:
-                removed += 1
-        if removed:
-            self.notify()
-        return removed
-
-    def cancel_pause_timer(self):
-        if self.pause_timer:
-            self.pause_timer.cancel()
-            self.pause_timer = None
-
-    def cancel_idle(self):
-        if self.idle_timer:
-            self.idle_timer.cancel()
-            self.idle_timer = None
-
-    def check_idle(self):
-        self.cancel_idle()
-        if self.waiting and not self.playing and not self.pending:
-            self.idle_timer = asyncio.get_running_loop().call_later(IDLE_TIMEOUT, self.expire)
-
-    def expire(self):
-        self.closing = True
-        self.worker.cancel()
-
-
-async def next_track(session):
-    while True:
-        while not session.pending:
-            if not session.playing:
-                session.cancel_pause_timer()
-            session.waiting = True
-            session.check_idle()
-            await session.changed.wait()
-        request = next(iter(session.pending.values()))
-        session.waiting = False
-        session.cancel_idle()
-        try:
-            track = await prepare_track(request)
-        except Exception as exc:
-            if session.remove([request.id]):
-                detail = str(exc) if isinstance(exc, commands.CommandError) else "Could not load the audio."
-                await request.report(f"Skipping **{discord.utils.escape_markdown(request.query)}**. {detail}")
-            continue
-        try:
-            while session.playing and request.id in session.pending:
-                await session.changed.wait()
-            if request.id in session.pending:
-                return track
-        except BaseException:
-            await asyncio.to_thread(track.close)
-            raise
-        await asyncio.to_thread(track.close)
+from music.playback import Request, Track, log_voice_state, wait_for_voice_encryption
+from music.queue import IDLE_TIMEOUT, Session, next_track
+from music.views import QueueView
+from music.youtube import youtube_query
 
 
 def missing_playback_tools():
@@ -383,6 +20,8 @@ def missing_playback_tools():
 
 
 class Music(commands.Cog):
+    """Coordinate one music worker per guild and share voice availability with the AFK commands."""
+
     def __init__(self):
         self.sessions = {}
         self.locks = WeakValueDictionary()
@@ -468,6 +107,9 @@ class Music(commands.Cog):
         await ctx.reply(f"Added to the music queue at position #{position}.")
 
     async def run_session(self, bot, guild_id, session):
+        """Play queued requests until cancellation or disconnect, preserving pauses across skips.
+
+        On exit, release the active and prefetched tracks and return the voice slot to the guild."""
         voice = session.voice
         loop = asyncio.get_running_loop()
         upcoming = asyncio.create_task(next_track(session))
@@ -692,6 +334,7 @@ class Music(commands.Cog):
         await ctx.reply(f"Removed {removed} waiting " + ("track." if removed == 1 else "tracks."))
 
     async def stop_session(self, session):
+        """Wait for the worker to release its audio processes and voice connection before returning."""
         if not session.closing:
             session.closing = True
             await asyncio.sleep(0)  # Let a newly scheduled worker enter its cleanup block.

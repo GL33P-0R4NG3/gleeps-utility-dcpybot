@@ -11,14 +11,16 @@ import discord
 from discord.ext import commands
 
 from data.db_helper import DBHelper
-from music import Music, Request, Session, Track, resolve_track, wait_for_voice_encryption, youtube_query
-from music_queue_view import QueueView
+from music.commands import Music
+from music.playback import MusicAudio, Request, Track, wait_for_voice_encryption
+from music.queue import Session, next_track
+from music.views import QueueView
+from music.youtube import COOKIE_FILE, resolve_track, youtube_query
 from utilities.idle_voice import IdleVoice
 
 
 class MusicTests(unittest.IsolatedAsyncioTestCase):
     async def test_prebuffer_absorbs_stall_and_refills_in_order(self):
-        from music import MusicAudio
 
         stalled = threading.Event()
         resume = threading.Event()
@@ -85,8 +87,10 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         with (
-            patch("music.COOKIE_FILE", new=Mock(is_file=lambda: False)),
-            patch("music.asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=process),
+            patch("music.youtube.COOKIE_FILE", new=Mock(is_file=lambda: False)),
+            patch(
+                "music.youtube.asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=process
+            ),
         ):
             with (
                 self.assertLogs("music", level="WARNING"),
@@ -99,6 +103,10 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(commands.CommandError, "No YouTube video matched"):
                 await resolve_track("ytsearch1:song")
 
+    def test_cookie_path_stays_outside_the_repository(self):
+        repository = Path(__file__).resolve().parents[1]
+        self.assertEqual(COOKIE_FILE, repository.parent / "yt-cookies.txt")
+
     async def test_optional_cookie_file(self):
         process = Mock(
             returncode=0,
@@ -109,9 +117,11 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "yt-cookies.txt"
             with (
-                patch("music.COOKIE_FILE", path),
+                patch("music.youtube.COOKIE_FILE", path),
                 patch(
-                    "music.asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=process
+                    "music.youtube.asyncio.create_subprocess_exec",
+                    new_callable=AsyncMock,
+                    return_value=process,
                 ) as launch,
             ):
                 await resolve_track("ytsearch1:song")
@@ -144,7 +154,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             with (
                 self.subTest(missing=missing),
                 patch(
-                    "music.shutil.which",
+                    "music.commands.shutil.which",
                     side_effect=lambda tool, missing=missing: None if tool in missing else tool,
                 ),
             ):
@@ -170,10 +180,10 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         ctx.author.voice.channel = Mock(spec=discord.VoiceChannel)
         voice = Mock(channel=ctx.author.voice.channel)
         session = cog.sessions[ctx.guild.id] = Session(voice)
-        with patch("music.shutil.which", return_value=None):
+        with patch("music.commands.shutil.which", return_value=None):
             await cog.play.callback(cog, ctx, query="song")
         self.assertFalse(session.pending)
-        with patch("music.shutil.which", side_effect=lambda tool: None if tool == "deno" else tool):
+        with patch("music.commands.shutil.which", side_effect=lambda tool: None if tool == "deno" else tool):
             with self.assertLogs("music", level="WARNING") as logs:
                 await cog.cog_load()
             self.assertIn("Deno", logs.output[0])
@@ -194,12 +204,14 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         voice.is_playing.return_value = voice.is_paused.return_value = False
         voice.play.side_effect = lambda source, after: after(None)
         with (
-            patch("music.shutil.which", return_value="tool"),
+            patch("music.commands.shutil.which", return_value="tool"),
             patch(
-                "music.resolve_track", new_callable=AsyncMock, return_value=("Song", "YDI3p1hIvdE", "251")
+                "music.playback.resolve_track",
+                new_callable=AsyncMock,
+                return_value=("Song", "YDI3p1hIvdE", "251"),
             ) as lookup,
-            patch("music.MusicAudio") as audio,
-            patch("music.stream_track") as stream,
+            patch("music.playback.MusicAudio") as audio,
+            patch("music.playback.stream_track") as stream,
         ):
             stream.return_value.poll.return_value = 0
             await Music.play.callback(Music(), ctx, query="song")
@@ -266,7 +278,6 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         view.stop()
 
     async def test_removing_prefetched_track_prepares_next_while_song_plays(self):
-        from music import next_track
 
         session = Session(Mock(), playing=True)
         chat = Mock()
@@ -280,7 +291,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             prepared.put_nowait(track)
             return track
 
-        with patch("music.prepare_track", side_effect=prepare):
+        with patch("music.queue.prepare_track", side_effect=prepare):
             task = asyncio.create_task(next_track(session))
             first = await asyncio.wait_for(prepared.get(), 1)
             session.remove([requests[0].id])
@@ -337,7 +348,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
                 while session.current is not track:
                     await asyncio.sleep(0.001)
 
-        with patch("music.prepare_track", new_callable=AsyncMock, side_effect=tracks):
+        with patch("music.queue.prepare_track", new_callable=AsyncMock, side_effect=tracks):
             session.worker = asyncio.create_task(cog.run_session(ctx.bot, ctx.guild.id, session))
             try:
                 after = await asyncio.wait_for(callbacks.get(), 2)
@@ -369,7 +380,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         track = Track(request, "Only song", Mock(), Mock())
         track.download.poll.return_value = 0
         session.enqueue(request)
-        with patch("music.prepare_track", new_callable=AsyncMock, return_value=track):
+        with patch("music.queue.prepare_track", new_callable=AsyncMock, return_value=track):
             session.worker = asyncio.create_task(cog.run_session(ctx.bot, ctx.guild.id, session))
             after = await asyncio.wait_for(callbacks.get(), 1)
             voice.stop.side_effect = lambda: after(None)
@@ -411,7 +422,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             return tracks[request.query]
 
         voice.play.side_effect = lambda source, after: callbacks.put_nowait(after)
-        with patch("music.prepare_track", side_effect=prepare), patch("music.IDLE_TIMEOUT", 0.05):
+        with patch("music.queue.prepare_track", side_effect=prepare), patch("music.queue.IDLE_TIMEOUT", 0.05):
             session.worker = asyncio.create_task(cog.run_session(bot, 1, session))
             first_finished = await asyncio.wait_for(callbacks.get(), 1)
             await asyncio.wait_for(prefetched.wait(), 1)

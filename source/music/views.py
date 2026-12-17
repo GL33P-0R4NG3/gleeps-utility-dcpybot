@@ -6,6 +6,8 @@ import discord
 
 
 class QueueView(discord.ui.View):
+    """Show live queue positions and reserve page navigation for the member who opened the view."""
+
     page_size = 10
 
     def __init__(self, session, page, owner_id):

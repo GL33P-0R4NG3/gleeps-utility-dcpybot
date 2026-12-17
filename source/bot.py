@@ -7,7 +7,7 @@ import discord
 from discord.ext import commands
 
 from data.db_helper import DBHelper
-from music import Music
+from music.commands import Music
 from rooms.commands import RoomCommands
 from rooms.help import RoomHelpView
 from rooms.lobby import apply_lobby_gate
