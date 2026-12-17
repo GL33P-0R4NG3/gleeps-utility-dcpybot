@@ -119,6 +119,17 @@ For a new lobby, the optional `role` controls who can **create** rooms. It defau
 
 ## Development notes
 
+[`main.py`](source/main.py) loads configuration and starts the bot. [`bot.py`](source/bot.py) registers Discord commands and connects the feature modules to the same database.
+
+| Package | Responsibilities |
+| --- | --- |
+| [`rooms/`](source/rooms) | Temporary and private room lifecycles, lobby access, permission changes, and doorbell requests |
+| [`music/`](source/music) | Playback commands, queue state, live views, YouTube lookup, and audio buffering |
+| [`data/`](source/data) | SQLite queries, schema migrations, and backups |
+| [`utilities/`](source/utilities) | Owner-only tools for voice sessions and database diagnostics |
+
+### Runtime behavior
+
 - **Room recovery.** Voice events drive normal cleanup. Periodic checks catch missed disconnects and manually deleted channels so stale records do not keep members at their room limit.
 - **State and storage.** SQLite stores server configuration and room records. Discord holds channel permissions. Music queues and pending doorbell requests live in memory and reset on restart.
 - **Playback.** Each server can queue up to 1,000 pending requests. The bot prepares the next track ahead of time, buffers about three seconds of audio, and skips failed tracks so the queue can continue.
