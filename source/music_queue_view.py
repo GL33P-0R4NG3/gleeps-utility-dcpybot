@@ -1,4 +1,5 @@
 """Paginated live Discord view of a music session."""
+
 import asyncio
 
 import discord
@@ -28,19 +29,25 @@ class QueueView(discord.ui.View):
             embed.description = "Music session ended."
             return embed
         current = session.current
-        embed.add_field(name="Paused" if session.pause_timer else "Now playing", inline=False,
-                        value=discord.utils.escape_markdown(current.title[:300]) if current else "Nothing playing")
+        embed.add_field(
+            name="Paused" if session.pause_timer else "Now playing",
+            inline=False,
+            value=discord.utils.escape_markdown(current.title[:300]) if current else "Nothing playing",
+        )
         start = (self.page - 1) * self.page_size
         lines = []
-        for position, entry in enumerate(entries[start:start + self.page_size], start=start + 1):
+        for position, entry in enumerate(entries[start : start + self.page_size], start=start + 1):
             label = " ".join(entry.query.split())
             if len(label) > 150:
                 label = label[:149] + "…"
             lines.append(f"**#{position}** · {discord.utils.escape_markdown(label)}")
         # Description renders before fields; keep the waiting list below Now playing.
         for offset in range(0, len(lines), 2):
-            embed.add_field(name="Waiting" if offset == 0 else "\u200b",
-                            value="\n".join(lines[offset:offset + 2]), inline=False)
+            embed.add_field(
+                name="Waiting" if offset == 0 else "\u200b",
+                value="\n".join(lines[offset : offset + 2]),
+                inline=False,
+            )
         embed.set_footer(text=f"{len(entries)} waiting · Page {self.page}/{pages}")
         return embed
 

@@ -1,11 +1,11 @@
 """Application entry point and standard-library logging configuration."""
+
 import logging
-from logging.handlers import RotatingFileHandler
 import os
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from dotenv import load_dotenv
-
 
 # Only metadata from the pinned discord.py voice gateway. Raw gateway frames
 # can contain credentials or encryption keys and must never be traced here.
@@ -24,8 +24,13 @@ DAVE_TRACE_MESSAGES = {
 def configure_voice_trace():
     gateway = logging.getLogger("discord.gateway")
     if gateway.getEffectiveLevel() == logging.INFO:
-        gateway.addFilter(lambda record: record.levelno >= logging.INFO or
-                          isinstance(record.msg, str) and record.msg in DAVE_TRACE_MESSAGES)
+        gateway.addFilter(
+            lambda record: (
+                record.levelno >= logging.INFO
+                or isinstance(record.msg, str)
+                and record.msg in DAVE_TRACE_MESSAGES
+            )
+        )
         gateway.setLevel(logging.DEBUG)
 
 
@@ -39,12 +44,16 @@ def main():
     logging.basicConfig(
         level=os.getenv("BOT_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
-        handlers=[logging.StreamHandler(), RotatingFileHandler(
-            log_dir / "utility_bot.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8"
-        )],
+        handlers=[
+            logging.StreamHandler(),
+            RotatingFileHandler(
+                log_dir / "utility_bot.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8"
+            ),
+        ],
     )
     configure_voice_trace()
     from utility_bot import BOT
+
     BOT.run(token, log_handler=None)
 
 

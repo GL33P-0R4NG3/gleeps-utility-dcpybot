@@ -1,20 +1,22 @@
 """Queued YouTube playback with per-server role access."""
+
 import asyncio
 import json
 import logging
 import re
+import shutil
 import subprocess
 import threading
 from collections import deque
-import shutil
 from dataclasses import dataclass, field
-from weakref import WeakValueDictionary, WeakSet
-from music_queue_view import QueueView
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from weakref import WeakSet, WeakValueDictionary
 
 import discord
 from discord.ext import commands
+
+from music_queue_view import QueueView
 
 
 def youtube_query(text):
@@ -44,8 +46,7 @@ def youtube_query(text):
 
 
 COOKIE_FILE = Path(__file__).resolve().parents[2] / "yt-cookies.txt"
-AUDIO_FORMAT = ("bestaudio[protocol=https]/best[protocol=https]/"
-                "bestaudio[protocol^=m3u8]/best[protocol^=m3u8]")
+AUDIO_FORMAT = "bestaudio[protocol=https]/best[protocol=https]/bestaudio[protocol^=m3u8]/best[protocol^=m3u8]"
 
 
 def cookie_options():
@@ -55,10 +56,23 @@ def cookie_options():
 async def resolve_track(query):
     cookie_args = cookie_options()
     process = await asyncio.create_subprocess_exec(
-        "yt-dlp", "--ignore-config", "--no-playlist", "--no-progress",
-        *cookie_args, "--encoding", "utf-8", "-f", AUDIO_FORMAT,
-        "--check-formats", "--print", "%(.{title,id,format_id,acodec,protocol})j", "--", query,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        "yt-dlp",
+        "--ignore-config",
+        "--no-playlist",
+        "--no-progress",
+        *cookie_args,
+        "--encoding",
+        "utf-8",
+        "-f",
+        AUDIO_FORMAT,
+        "--check-formats",
+        "--print",
+        "%(.{title,id,format_id,acodec,protocol})j",
+        "--",
+        query,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
     try:
         output, diagnostics = await asyncio.wait_for(process.communicate(), 45)
     finally:
@@ -71,11 +85,17 @@ async def resolve_track(query):
         if cookie_args:
             # Cookie parser errors can quote malformed rows, including session values.
             if b"confirm" in diagnostics.lower() and b"bot" in diagnostics.lower():
-                raise commands.CommandError("YouTube still requires verification with the configured cookies.")
-            raise commands.CommandError("Authenticated YouTube lookup failed. Check the cookie file and video on the server.")
+                raise commands.CommandError(
+                    "YouTube still requires verification with the configured cookies."
+                )
+            raise commands.CommandError(
+                "Authenticated YouTube lookup failed. Check the cookie file and video on the server."
+            )
         lines = diagnostics.decode("utf-8", errors="replace").splitlines()
-        detail = next((line for line in reversed(lines) if line.startswith("ERROR:")),
-                      next(iter(reversed(lines)), "No diagnostic was returned."))
+        detail = next(
+            (line for line in reversed(lines) if line.startswith("ERROR:")),
+            next(iter(reversed(lines)), "No diagnostic was returned."),
+        )
         # Media URLs can contain signed parameters; keep them out of replies and logs.
         detail = re.sub(r"https?://\S+", "[link]", detail)[:500]
         logging.getLogger(__name__).warning("YouTube lookup failed (exit %s): %s", process.returncode, detail)
@@ -83,13 +103,18 @@ async def resolve_track(query):
     if not output.strip():
         raise commands.CommandError("No YouTube video matched that search.")
     track = json.loads(output)
-    logging.getLogger(__name__).info("Selected YouTube audio format=%s codec=%s protocol=%s",
-                                     track.get("format_id"), track.get("acodec"), track.get("protocol"))
+    logging.getLogger(__name__).info(
+        "Selected YouTube audio format=%s codec=%s protocol=%s",
+        track.get("format_id"),
+        track.get("acodec"),
+        track.get("protocol"),
+    )
     return track["title"], track["id"], track["format_id"]
 
 
 class MusicAudio(discord.FFmpegOpusAudio):
     """Keep up to three seconds of encoded audio ahead of Discord's player."""
+
     buffer_frames = 150  # FFmpeg's Opus output uses 20 ms packets.
 
     def __init__(self, *args, **kwargs):
@@ -129,7 +154,9 @@ class MusicAudio(discord.FFmpegOpusAudio):
 
     def prime(self):
         with self._condition:
-            self._condition.wait_for(lambda: self._finished or self._closed or len(self._packets) >= self.buffer_frames)
+            self._condition.wait_for(
+                lambda: self._finished or self._closed or len(self._packets) >= self.buffer_frames
+            )
             return bool(self._packets) and not self._closed
 
     def read(self):
@@ -159,10 +186,26 @@ class MusicAudio(discord.FFmpegOpusAudio):
 def stream_track(video_id, format_id):
     # Let the extractor handle authenticated HTTP requests. FFmpeg receives media bytes.
     return subprocess.Popen(
-        ["yt-dlp", "--ignore-config", "--no-playlist", "--quiet", "--no-progress",
-         *cookie_options(), "--downloader", "native", "-f", format_id, "-o", "-", "--",
-         f"https://www.youtube.com/watch?v={video_id}"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        [
+            "yt-dlp",
+            "--ignore-config",
+            "--no-playlist",
+            "--quiet",
+            "--no-progress",
+            *cookie_options(),
+            "--downloader",
+            "native",
+            "-f",
+            format_id,
+            "-o",
+            "-",
+            "--",
+            f"https://www.youtube.com/watch?v={video_id}",
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 async def wait_for_voice_encryption(voice, timeout=15):
@@ -182,8 +225,13 @@ def log_voice_state(phase, voice, source):
     connection = getattr(voice, "_connection", None)
     logging.getLogger(__name__).info(
         "Voice playback %s guild=%s frames_read=%s transport=%s dave_version=%s dave_ready=%s",
-        phase, voice.guild.id, source.frames_read, voice.mode,
-        getattr(connection, "dave_protocol_version", None), getattr(connection, "can_encrypt", None))
+        phase,
+        voice.guild.id,
+        source.frames_read,
+        voice.mode,
+        getattr(connection, "dave_protocol_version", None),
+        getattr(connection, "can_encrypt", None),
+    )
 
 
 IDLE_TIMEOUT = 3600
@@ -361,8 +409,12 @@ class Music(commands.Cog):
     async def setplayrole(self, ctx, role: discord.Role = None):
         """Choose who can play music. Omit the role for administrators only."""
         await ctx.bot.db.set_play_role(ctx.guild.id, role.id if role else None)
-        await ctx.reply(f"{role.mention} and administrators can play music." if role else
-                        "Only administrators can play music.", allowed_mentions=discord.AllowedMentions.none())
+        await ctx.reply(
+            f"{role.mention} and administrators can play music."
+            if role
+            else "Only administrators can play music.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @commands.hybrid_command()
     @discord.app_commands.guild_only()
@@ -394,8 +446,10 @@ class Music(commands.Cog):
                     return
             missing = missing_playback_tools()
             if missing:
-                await ctx.reply(f"Music playback is unavailable. The bot can't find "
-                                f"{', '.join(missing)} on its PATH. Please tell the bot owner.")
+                await ctx.reply(
+                    f"Music playback is unavailable. The bot can't find "
+                    f"{', '.join(missing)} on its PATH. Please tell the bot owner."
+                )
                 return
             if session is None:
                 ctx.bot.voice_activity[guild_id] = "music"
@@ -428,12 +482,16 @@ class Music(commands.Cog):
                         continue
                     if not ready:
                         log_voice_state("encryption-unavailable", voice, track.source)
-                        await track.request.report("Voice encryption is unavailable. Ending this music session.")
+                        await track.request.report(
+                            "Voice encryption is unavailable. Ending this music session."
+                        )
                         break
                     finished = loop.create_future()
+
                     def finish(error, future=finished):
                         if not future.done():
                             future.set_result(error)
+
                     session.playing = True
                     session.current = track
                     session.remove([track.request.id])
@@ -444,15 +502,24 @@ class Music(commands.Cog):
                     if track.skipped:
                         continue
                     log_voice_state("start", voice, track.source)
-                    voice.play(track.source, after=lambda error, callback=finish: loop.call_soon_threadsafe(callback, error))
+                    voice.play(
+                        track.source,
+                        after=lambda error, callback=finish: loop.call_soon_threadsafe(callback, error),
+                    )
                     track.playing = True
-                    await track.request.report(f"Playing **{discord.utils.escape_markdown(track.title)}** in {voice.channel.mention}.")
+                    await track.request.report(
+                        f"Playing **{discord.utils.escape_markdown(track.title)}** in {voice.channel.mention}."
+                    )
                     error = await finished
                     log_voice_state("end", voice, track.source)
                     if not track.skipped and (error or track.download.poll() not in (None, 0)):
-                        await track.request.report(f"Playback failed for **{discord.utils.escape_markdown(track.title)}**. Skipping.")
+                        await track.request.report(
+                            f"Playback failed for **{discord.utils.escape_markdown(track.title)}**. Skipping."
+                        )
                 except discord.ClientException:
-                    await track.request.report(f"Could not play **{discord.utils.escape_markdown(track.title)}**. Skipping.")
+                    await track.request.report(
+                        f"Could not play **{discord.utils.escape_markdown(track.title)}**. Skipping."
+                    )
                 finally:
                     if track.playing and (not finished.done() or finished.cancelled()):
                         voice.stop()
@@ -475,7 +542,7 @@ class Music(commands.Cog):
             try:
                 if upcoming is not None:
                     upcoming.cancel()
-                    result, = await asyncio.gather(upcoming, return_exceptions=True)
+                    (result,) = await asyncio.gather(upcoming, return_exceptions=True)
                     if isinstance(result, Track):
                         await asyncio.to_thread(result.close)
                 if voice.guild.voice_client is voice:
@@ -493,7 +560,8 @@ class Music(commands.Cog):
             await ctx.reply("There is no current song to control.")
             return None
         if not ctx.author.guild_permissions.administrator and (
-                not ctx.author.voice or ctx.author.voice.channel != session.voice.channel):
+            not ctx.author.voice or ctx.author.voice.channel != session.voice.channel
+        ):
             await ctx.reply("Join my music channel first.")
             return None
         return session
@@ -559,7 +627,9 @@ class Music(commands.Cog):
         if keep_paused:
             await ctx.reply("Skipped. The next song will wait at the beginning until /resume.")
         else:
-            await ctx.reply("Skipped the current song." if has_next else "Playback stopped. The queue is empty.")
+            await ctx.reply(
+                "Skipped the current song." if has_next else "Playback stopped. The queue is empty."
+            )
 
     @commands.hybrid_group(name="queue", invoke_without_command=True)
     @discord.app_commands.guild_only()
@@ -577,7 +647,8 @@ class Music(commands.Cog):
             await ctx.reply("There is no music session in this server.")
             return
         if not ctx.author.guild_permissions.administrator and (
-                not ctx.author.voice or ctx.author.voice.channel != session.voice.channel):
+            not ctx.author.voice or ctx.author.voice.channel != session.voice.channel
+        ):
             await ctx.reply("Join my music channel to view its queue.")
             return
         view = QueueView(session, page, ctx.author.id)
@@ -597,7 +668,8 @@ class Music(commands.Cog):
             await ctx.reply("There is no music session in this server.")
             return
         if not ctx.author.guild_permissions.administrator and (
-                not ctx.author.voice or ctx.author.voice.channel != session.voice.channel):
+            not ctx.author.voice or ctx.author.voice.channel != session.voice.channel
+        ):
             await ctx.reply("Join my music channel first.")
             return
         if positions.strip().lower() == "all":
@@ -611,7 +683,9 @@ class Music(commands.Cog):
             # Map every position before removing anything; lower positions may shift.
             snapshot = list(session.pending)
             if any(position > len(snapshot) for position in selected):
-                await ctx.reply("A position is outside the current queue. Nothing was removed. Check /queue list.")
+                await ctx.reply(
+                    "A position is outside the current queue. Nothing was removed. Check /queue list."
+                )
                 return
             selected = [snapshot[position - 1] for position in selected]
         removed = session.remove(selected)
@@ -637,7 +711,8 @@ class Music(commands.Cog):
             await ctx.reply("There is no music session to end.")
             return
         if not ctx.author.guild_permissions.administrator and (
-                not ctx.author.voice or ctx.author.voice.channel != session.voice.channel):
+            not ctx.author.voice or ctx.author.voice.channel != session.voice.channel
+        ):
             await ctx.reply("Join my music channel first.")
             return
         await self.stop_session(session)

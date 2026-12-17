@@ -1,13 +1,14 @@
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 
 import discord
 from discord.ext import commands
-from utility_bot import UtilityBot, set_lobby
+
+from utility_bot import UtilityBot
 
 
 class HybridCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -20,21 +21,53 @@ class HybridCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tree_contains_every_custom_command(self):
         payloads = {cmd.name: cmd.to_dict(self.bot.tree) for cmd in self.bot.tree.get_commands()}
-        self.assertEqual(set(payloads), {"room", "sql", "setlobby", "afk", "play", "leave", "setplayrole", "queue", "stop", "resume", "skip"})
+        self.assertEqual(
+            set(payloads),
+            {
+                "room",
+                "sql",
+                "setlobby",
+                "afk",
+                "play",
+                "leave",
+                "setplayrole",
+                "queue",
+                "stop",
+                "resume",
+                "skip",
+            },
+        )
         self.assertEqual({item["name"] for item in payloads["queue"]["options"]}, {"list", "clear"})
         self.assertEqual({item["name"] for item in payloads["afk"]["options"]}, {"join", "leave"})
-        self.assertEqual({option["name"] for option in payloads["room"]["options"]},
-                         {"help", "private", "fix", "manager", "opener", "user", "delete", "ring"})
+        self.assertEqual(
+            {option["name"] for option in payloads["room"]["options"]},
+            {"help", "private", "fix", "manager", "opener", "user", "delete", "ring"},
+        )
         groups = {option["name"]: option for option in payloads["room"]["options"]}
         for name in ("manager", "opener", "user"):
-            self.assertEqual({item["name"] for item in groups[name]["options"]}, ({"add", "remove", "deny"} if name == "user" else {"add", "remove"}))
+            self.assertEqual(
+                {item["name"] for item in groups[name]["options"]},
+                ({"add", "remove", "deny"} if name == "user" else {"add", "remove"}),
+            )
         options = {option["name"]: option for option in payloads["setlobby"]["options"]}
         self.assertEqual(options["role"]["type"], discord.AppCommandOptionType.role.value)
         self.assertEqual(options["channel"]["type"], discord.AppCommandOptionType.channel.value)
         self.assertEqual(options["lobbychannel"]["type"], discord.AppCommandOptionType.channel.value)
         self.assertFalse(options["lobbychannel"].get("required", False))
         self.assertEqual({choice["value"] for choice in options["mode"]["choices"]}, {"temp", "semi"})
-        for name in ("setlobby", "sql", "room fix", "room semi", "room manager add", "room manager remove", "room opener add", "room opener remove", "room user add", "room user remove", "room delete"):
+        for name in (
+            "setlobby",
+            "sql",
+            "room fix",
+            "room semi",
+            "room manager add",
+            "room manager remove",
+            "room opener add",
+            "room opener remove",
+            "room user add",
+            "room user remove",
+            "room delete",
+        ):
             self.assertIsInstance(self.bot.get_command(name), commands.HybridCommand)
         self.bot.tree.sync.assert_awaited_once()
 

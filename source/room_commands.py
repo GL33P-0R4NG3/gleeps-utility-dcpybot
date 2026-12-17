@@ -1,12 +1,18 @@
 """Discord-facing room creation, management, and confirmed deletion."""
+
 import logging
-from typing import Optional
 
 import discord
 from discord.ext import commands
 
-from room_permissions import (can_manage_room, has_manage_channels, visibility_overwrites,
-                              ROOM_PERMISSIONS, ROOM_MODERATION_PERMISSIONS, apply_member_defaults)
+from room_permissions import (
+    ROOM_MODERATION_PERMISSIONS,
+    ROOM_PERMISSIONS,
+    apply_member_defaults,
+    can_manage_room,
+    has_manage_channels,
+    visibility_overwrites,
+)
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +29,9 @@ class DeleteRoomView(discord.ui.View):
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.actor_id:
-            await interaction.response.send_message("This confirmation belongs to another member.", ephemeral=True)
+            await interaction.response.send_message(
+                "This confirmation belongs to another member.", ephemeral=True
+            )
             return False
         return True
 
@@ -40,7 +48,9 @@ class DeleteRoomView(discord.ui.View):
     @discord.ui.button(label="Continue â€” delete room", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction, button):
         if self.used:
-            await interaction.response.send_message("This confirmation has already been handled.", ephemeral=True)
+            await interaction.response.send_message(
+                "This confirmation has already been handled.", ephemeral=True
+            )
             return
         self.used = True
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -61,7 +71,12 @@ class DeleteRoomView(discord.ui.View):
             else:
                 await self.cog.bot.db.delete_semi_room(guild.id, channel.id)
             text = "Room deleted. Its access role, if any, was kept."
-            log.info("Room deletion confirmed guild_id=%s channel_id=%s actor_id=%s", guild.id, channel.id, member.id)
+            log.info(
+                "Room deletion confirmed guild_id=%s channel_id=%s actor_id=%s",
+                guild.id,
+                channel.id,
+                member.id,
+            )
         except commands.CommandError as error:
             text = str(error)
         except discord.NotFound:
@@ -80,7 +95,9 @@ class DeleteRoomView(discord.ui.View):
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, button):
         if self.used:
-            await interaction.response.send_message("This confirmation has already been handled.", ephemeral=True)
+            await interaction.response.send_message(
+                "This confirmation has already been handled.", ephemeral=True
+            )
             return
         self.used = True
         await interaction.response.send_message("Cancelled. The room was kept.", ephemeral=True)
@@ -105,7 +122,9 @@ class RoomCommands(commands.Cog):
         if row is None:
             raise commands.BadArgument("This channel is not a room managed by this bot.")
         if not can_manage_room(channel, member, row["owner_id"]):
-            raise commands.CheckFailure("Only the room owner, room managers, or server administrators can do that.")
+            raise commands.CheckFailure(
+                "Only the room owner, room managers, or server administrators can do that."
+            )
         return mode, row
 
     @commands.hybrid_group(name="room", invoke_without_command=True, fallback="help")
@@ -121,21 +140,27 @@ class RoomCommands(commands.Cog):
         """Create an owner-only room: g!room private Room name. One per person."""
         service = self.bot.get_cog("SemiRooms")
         channel = await service.create_room(ctx.author, getattr(ctx.channel, "category", None), name)
-        await ctx.reply(f"Your room is ready: {channel.mention}. "
-                        "You'll find a welcome message and setup help in its chat.",
-                        allowed_mentions=discord.AllowedMentions.none())
+        await ctx.reply(
+            f"Your room is ready: {channel.mention}. "
+            "You'll find a welcome message and setup help in its chat.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @room.command(name="fix")
     @commands.guild_only()
-    async def fix(self, ctx, channel: Optional[discord.VoiceChannel] = None):
+    async def fix(self, ctx, channel: discord.VoiceChannel | None = None):
         """Restore owner management; administrators can select another owner's room."""
         if channel is None:
             # Even administrators default only to their own rooms.
-            private = [dict(row, room_label="Private")
-                       for row in await self.bot.db.list_semi_rooms(ctx.guild.id)
-                       if row["owner_id"] == ctx.author.id]
-            temporary = [dict(row, room_label="Temporary") for row in
-                         await self.bot.db.get_member_voice_channels(ctx.guild.id, ctx.author.id)]
+            private = [
+                dict(row, room_label="Private")
+                for row in await self.bot.db.list_semi_rooms(ctx.guild.id)
+                if row["owner_id"] == ctx.author.id
+            ]
+            temporary = [
+                dict(row, room_label="Temporary")
+                for row in await self.bot.db.get_member_voice_channels(ctx.guild.id, ctx.author.id)
+            ]
             owned = private + temporary
             if not owned:
                 await ctx.reply("You don't own a room in this server yet.")
@@ -143,10 +168,12 @@ class RoomCommands(commands.Cog):
             if len(owned) != 1:
                 choices = "\n".join(f"**{row['room_label']}**: <#{row['channel_id']}>" for row in owned)
                 await ctx.reply(
-                    "Which room would you like to repair?\n" + choices +
-                    "\nUse `/room fix` and select the room in **channel**, "
+                    "Which room would you like to repair?\n"
+                    + choices
+                    + "\nUse `/room fix` and select the room in **channel**, "
                     "or use `g!room fix #room`.",
-                    allowed_mentions=discord.AllowedMentions.none())
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
             channel_id = owned[0]["channel_id"]
         else:
@@ -158,7 +185,9 @@ class RoomCommands(commands.Cog):
                 row = await self.bot.db.get_voice_channel(ctx.guild.id, channel_id)
             is_admin = ctx.author.id == ctx.guild.owner_id or ctx.author.guild_permissions.administrator
             if row is None or (row["owner_id"] != ctx.author.id and not is_admin):
-                await ctx.reply("Only the recorded owner or a server administrator can repair this room's permissions.")
+                await ctx.reply(
+                    "Only the recorded owner or a server administrator can repair this room's permissions."
+                )
                 return
             try:
                 current = await ctx.guild.fetch_channel(channel_id)
@@ -173,18 +202,27 @@ class RoomCommands(commands.Cog):
                     await ctx.reply("The recorded owner has left this server. No permissions were changed.")
                     return
             if has_manage_channels(current, owner):
-                await ctx.reply("You already have Manage Channel permission for that room. Nothing changed."
-                                if owner.id == ctx.author.id else
-                                "The owner already has Manage Channel permission. Nothing changed.")
+                await ctx.reply(
+                    "You already have Manage Channel permission for that room. Nothing changed."
+                    if owner.id == ctx.author.id
+                    else "The owner already has Manage Channel permission. Nothing changed."
+                )
                 return
             overwrite = current.overwrites_for(owner)
             overwrite.manage_channels = True
-            await current.set_permissions(owner, overwrite=overwrite,
-                                          reason=f"Owner management repaired by {ctx.author.id}")
-        log.info("Owner management restored guild_id=%s channel_id=%s owner_id=%s",
-                 ctx.guild.id, channel_id, owner.id)
-        await ctx.reply(f"The owner's Manage Channel permission for <#{channel_id}> is restored.",
-                        allowed_mentions=discord.AllowedMentions.none())
+            await current.set_permissions(
+                owner, overwrite=overwrite, reason=f"Owner management repaired by {ctx.author.id}"
+            )
+        log.info(
+            "Owner management restored guild_id=%s channel_id=%s owner_id=%s",
+            ctx.guild.id,
+            channel_id,
+            owner.id,
+        )
+        await ctx.reply(
+            f"The owner's Manage Channel permission for <#{channel_id}> is restored.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @room.command(name="ring")
     @commands.guild_only()
@@ -193,20 +231,29 @@ class RoomCommands(commands.Cog):
         try:
             await self.bot.get_cog("RoomRinging").ring(ctx, channel)
         except commands.CommandError as error:
-            await ctx.reply(str(error), ephemeral=True, delete_after=60,
-                            allowed_mentions=discord.AllowedMentions.none())
+            await ctx.reply(
+                str(error), ephemeral=True, delete_after=60, allowed_mentions=discord.AllowedMentions.none()
+            )
         except discord.NotFound:
-            await ctx.reply("The room, lobby or member no longer exists. Please choose an available private room.",
-                            ephemeral=True, delete_after=60)
+            await ctx.reply(
+                "The room, lobby or member no longer exists. Please choose an available private room.",
+                ephemeral=True,
+                delete_after=60,
+            )
         except discord.HTTPException:
             log.exception("Doorbell request failed guild_id=%s channel_id=%s", ctx.guild.id, channel.id)
-            await ctx.reply("Discord couldn't deliver the ring. Check the bot's channel permissions and try again.",
-                            ephemeral=True, delete_after=60)
+            await ctx.reply(
+                "Discord couldn't deliver the ring. Check the bot's channel permissions and try again.",
+                ephemeral=True,
+                delete_after=60,
+            )
 
     async def parse_members(self, ctx, text):
         tokens = text.replace(",", " ").split()
         if not tokens or len(tokens) > 25:
-            raise commands.BadArgument("Mention between 1 and 25 members or roles, separated by spaces or commas.")
+            raise commands.BadArgument(
+                "Mention between 1 and 25 members or roles, separated by spaces or commas."
+            )
         members = {}
         for token in tokens:
             if token.startswith("<@&"):
@@ -219,14 +266,18 @@ class RoomCommands(commands.Cog):
             members[member.id] = member
         return list(members.values())
 
-    async def update_members(self, ctx, channel, members, *, management=False, enabled, opener=False, remove_entry=False):
+    async def update_members(
+        self, ctx, channel, members, *, management=False, enabled, opener=False, remove_entry=False
+    ):
         service = self.bot.get_cog("SemiRooms")
         changed, skipped_managers, skipped_others = [], [], []
         async with service.lock(("channel", channel.id)):
             current = await ctx.guild.fetch_channel(channel.id)
             mode, row = await self.managed_room(current, ctx.author)
             if not enabled and not opener and any(member.id == row["owner_id"] for member in members):
-                raise commands.BadArgument("The room owner's access and management cannot be revoked with this command.")
+                raise commands.BadArgument(
+                    "The room owner's access and management cannot be revoked with this command."
+                )
             previous_openers = await self.bot.db.list_room_openers(ctx.guild.id, channel.id)
             openers = set(previous_openers)
             overwrites = current.overwrites
@@ -280,17 +331,32 @@ class RoomCommands(commands.Cog):
                 changed.append(member)
             if changed:
                 if mode == "private":
-                    overwrites = visibility_overwrites(current, row["owner_id"], bool(row["hidden"]),
-                                                       source_overwrites=overwrites, opener_ids=openers)
+                    overwrites = visibility_overwrites(
+                        current,
+                        row["owner_id"],
+                        bool(row["hidden"]),
+                        source_overwrites=overwrites,
+                        opener_ids=openers,
+                    )
                 # Keep persistence and the API edit consistent if Discord rejects it.
                 # Reconciliation uses the same lock and cannot observe this intermediate state.
                 await self.bot.db.replace_room_openers(ctx.guild.id, channel.id, openers)
                 try:
-                    await current.edit(overwrites=overwrites, reason=f"Room member permissions updated by {ctx.author.id}")
+                    await current.edit(
+                        overwrites=overwrites, reason=f"Room member permissions updated by {ctx.author.id}"
+                    )
                 except Exception:
                     await self.bot.db.replace_room_openers(ctx.guild.id, channel.id, previous_openers)
                     raise
-        action = "Management" if management else "Opener access" if opener else "Join access" if enabled else "All room access"
+        action = (
+            "Management"
+            if management
+            else "Opener access"
+            if opener
+            else "Join access"
+            if enabled
+            else "All room access"
+        )
         text = f"{action} {'granted' if enabled else 'revoked'} for {len(changed)} member(s)/role(s)."
         if remove_entry:
             text = f"Removed permission entries and stored opener access for {len(changed)} member(s)/role(s). Other grants still apply."
@@ -301,10 +367,20 @@ class RoomCommands(commands.Cog):
         elif opener and not enabled and changed:
             text += " They remain guests and can join while the room is visible."
         if skipped_managers:
-            names = ", ".join(f"<@&{member.id}>" if isinstance(member, discord.Role) else f"<@{member.id}>" for member in skipped_managers)
+            names = ", ".join(
+                f"<@&{member.id}>" if isinstance(member, discord.Role) else f"<@{member.id}>"
+                for member in skipped_managers
+            )
             text += f"\nSkipped {names}: they are room managers, which includes opener access. Remove their manager permission first, then remove opener access."
         if skipped_others:
-            text += "\nAlready without that permission: " + ", ".join(f"<@&{member.id}>" if isinstance(member, discord.Role) else f"<@{member.id}>" for member in skipped_others) + "."
+            text += (
+                "\nAlready without that permission: "
+                + ", ".join(
+                    f"<@&{member.id}>" if isinstance(member, discord.Role) else f"<@{member.id}>"
+                    for member in skipped_others
+                )
+                + "."
+            )
         await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
 
     @room.group(name="manager", invoke_without_command=True)
@@ -318,14 +394,18 @@ class RoomCommands(commands.Cog):
     @discord.app_commands.describe(members="Members or roles: mentions separated by spaces or commas")
     async def manager_add(self, ctx, channel: discord.VoiceChannel, *, members: str):
         """Grant listed members or roles room management and join access."""
-        await self.update_members(ctx, channel, await self.parse_members(ctx, members), management=True, enabled=True)
+        await self.update_members(
+            ctx, channel, await self.parse_members(ctx, members), management=True, enabled=True
+        )
 
     @manager.command(name="remove")
     @commands.guild_only()
     @discord.app_commands.describe(members="Members or roles: mentions separated by spaces or commas")
     async def manager_remove(self, ctx, channel: discord.VoiceChannel, *, members: str):
         """Remove management, leaving listed members or roles as openers."""
-        await self.update_members(ctx, channel, await self.parse_members(ctx, members), management=True, enabled=False)
+        await self.update_members(
+            ctx, channel, await self.parse_members(ctx, members), management=True, enabled=False
+        )
 
     @room.group(name="opener", invoke_without_command=True)
     @commands.guild_only()
@@ -338,14 +418,18 @@ class RoomCommands(commands.Cog):
     @discord.app_commands.describe(members="Members or roles: mentions separated by spaces or commas")
     async def opener_add(self, ctx, channel: discord.VoiceChannel, *, members: str):
         """Grant opening and joining without granting management."""
-        await self.update_members(ctx, channel, await self.parse_members(ctx, members), opener=True, enabled=True)
+        await self.update_members(
+            ctx, channel, await self.parse_members(ctx, members), opener=True, enabled=True
+        )
 
     @opener.command(name="remove")
     @commands.guild_only()
     @discord.app_commands.describe(members="Members or roles: mentions separated by spaces or commas")
     async def opener_remove(self, ctx, channel: discord.VoiceChannel, *, members: str):
         """Downgrade openers to guests; managers must be demoted first."""
-        await self.update_members(ctx, channel, await self.parse_members(ctx, members), opener=True, enabled=False)
+        await self.update_members(
+            ctx, channel, await self.parse_members(ctx, members), opener=True, enabled=False
+        )
 
     @room.group(name="user", invoke_without_command=True)
     @commands.guild_only()
@@ -358,14 +442,18 @@ class RoomCommands(commands.Cog):
     @discord.app_commands.describe(members="Members or roles: mentions separated by spaces or commas")
     async def user_add(self, ctx, channel: discord.VoiceChannel, *, members: str):
         """Let listed members or roles join without granting room management."""
-        await self.update_members(ctx, channel, await self.parse_members(ctx, members), management=False, enabled=True)
+        await self.update_members(
+            ctx, channel, await self.parse_members(ctx, members), management=False, enabled=True
+        )
 
     @user.command(name="remove")
     @commands.guild_only()
     @discord.app_commands.describe(members="Members or roles: mentions separated by spaces or commas")
     async def user_remove(self, ctx, channel: discord.VoiceChannel, *, members: str):
         """Delete permission entries and stored opener access; other grants still apply."""
-        await self.update_members(ctx, channel, await self.parse_members(ctx, members), enabled=False, remove_entry=True)
+        await self.update_members(
+            ctx, channel, await self.parse_members(ctx, members), enabled=False, remove_entry=True
+        )
 
     @user.command(name="deny")
     @commands.guild_only()
@@ -385,5 +473,6 @@ class RoomCommands(commands.Cog):
             "its chat history and room settings. A temporary room's saved preset is also cleared. "
             "Access roles are kept. Click Continue within 60 seconds; Cancel or no response keeps the room. "
             "Discord's native Delete Channel action cannot be intercepted by the bot.",
-            view=view, allowed_mentions=discord.AllowedMentions.none(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
         )

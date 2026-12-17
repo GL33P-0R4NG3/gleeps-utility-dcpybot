@@ -1,19 +1,20 @@
 import asyncio
-from contextlib import closing
-from pathlib import Path
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 
 import discord
+
 from data.db_helper import DBHelper
-from voice_channels import VoiceChannels, DELETE_DELAY
+from voice_channels import DELETE_DELAY, VoiceChannels
 
 
 def http_error(kind=discord.Forbidden):
@@ -32,7 +33,12 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_defaults_and_json_types(self):
         self.assertEqual((await self.db.get_lobby(1, 2))["settings_json"]["MaxVoiceChannels"], 1)
-        for key, value in (("MaxVoiceChannels", 3), ("enabled", True), ("NameDefaults", {"general": "Test"}), ("label", "hello")):
+        for key, value in (
+            ("MaxVoiceChannels", 3),
+            ("enabled", True),
+            ("NameDefaults", {"general": "Test"}),
+            ("label", "hello"),
+        ):
             await self.db.update_lobby_setting(1, 2, key, value)
             self.assertEqual((await self.db.get_settings_lobby(1, 2))[key], value)
 
@@ -45,7 +51,9 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_snapshot_does_not_lock_writes(self):
         for channel_id in range(100, 170):
-            await self.db.set_voice_channel(channel_id=channel_id, guild_id=1, lobby_id=2, owner_id=3, channel_name="room")
+            await self.db.set_voice_channel(
+                channel_id=channel_id, guild_id=1, lobby_id=2, owner_id=3, channel_name="room"
+            )
         async for row in self.db.iterate_voice_rows():
             await self.db.delete_voice_channel(1, 2, row[1])
         self.assertEqual(await self.db.get_count_voice_channels(1, 2), 0)
@@ -67,10 +75,15 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             for table in ("users", "voice_channels"):
                 sql = conn.execute("SELECT sql FROM sqlite_master WHERE name=?", (table,)).fetchone()[0]
                 conn.execute(f"DROP TABLE {table}")
-                sql = sql.replace("FOREIGN KEY (guild_id, lobby_id) REFERENCES lobbies(guild_id, lobby_id)", "FOREIGN KEY (lobby_id) REFERENCES lobbies(lobby_id)")
+                sql = sql.replace(
+                    "FOREIGN KEY (guild_id, lobby_id) REFERENCES lobbies(guild_id, lobby_id)",
+                    "FOREIGN KEY (lobby_id) REFERENCES lobbies(lobby_id)",
+                )
                 conn.execute(sql)
             conn.execute("INSERT INTO users VALUES (1, 2, 3, ?)", ('{"name":"saved"}',))
-            conn.execute("INSERT INTO voice_channels (guild_id,lobby_id,channel_id,owner_id,channel_name) VALUES (1,2,4,3,'room')")
+            conn.execute(
+                "INSERT INTO voice_channels (guild_id,lobby_id,channel_id,owner_id,channel_name) VALUES (1,2,4,3,'room')"
+            )
 
     async def test_orphan_migration_rolls_back(self):
         await self.make_legacy()
@@ -80,12 +93,16 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             await self.db.init()
         with closing(sqlite3.connect(self.path)) as conn, conn:
             self.assertEqual(conn.execute("SELECT lobby_id FROM users").fetchone()[0], 999)
-            self.assertIn("REFERENCES lobbies(lobby_id)", conn.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()[0])
+            self.assertIn(
+                "REFERENCES lobbies(lobby_id)",
+                conn.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()[0],
+            )
 
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_setup_and_shutdown_without_discord_login(self):
         from utility_bot import UtilityBot
+
         db = Mock(init=AsyncMock())
         bot = UtilityBot(db)
         bot.tree.sync = AsyncMock(return_value=[])
@@ -104,7 +121,12 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
 class VoiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = Mock()
-        for method in ("update_voice_last_disconnect", "delete_voice_channel", "set_settings_user", "set_voice_channel"):
+        for method in (
+            "update_voice_last_disconnect",
+            "delete_voice_channel",
+            "set_settings_user",
+            "set_voice_channel",
+        ):
             setattr(self.db, method, AsyncMock())
         self.db.get_settings_lobby = AsyncMock(return_value={"NameDefaults": {"general": "Room %randnum%"}})
         self.channel = Mock(spec=discord.VoiceChannel)
@@ -158,6 +180,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_join_during_save_prevents_deletion(self):
         async def join(*args):
             self.channel.voice_states = {3: object()}
+
         self.db.set_settings_user.side_effect = join
         await self.service.prune_row(self.row)
         self.channel.delete.assert_not_awaited()
@@ -166,6 +189,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         async def rows():
             yield self.row
             yield (*self.row[:1], 5, *self.row[2:])
+
         self.db.iterate_voice_rows = rows
         self.service.prune_row = AsyncMock(side_effect=[RuntimeError("bad room"), None])
         with self.assertLogs("voice_channels", level="ERROR"):
@@ -175,7 +199,9 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_bot_departure_schedules_cleanup(self):
         member = Mock(bot=True, guild=self.guild)
         self.db.get_voice_channel = AsyncMock(return_value={"channel_id": 4})
-        await self.service.on_voice_state_update(member, SimpleNamespace(channel=self.channel), SimpleNamespace(channel=None))
+        await self.service.on_voice_state_update(
+            member, SimpleNamespace(channel=self.channel), SimpleNamespace(channel=None)
+        )
         self.db.update_voice_last_disconnect.assert_awaited_once()
 
     async def test_overlapping_events_do_not_create_twice(self):
@@ -183,15 +209,19 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         member.bot = False
         self.db.get_voice_channel = AsyncMock(return_value=None)
         calls = []
+
         async def create(who, where):
             calls.append(who.id)
             await asyncio.sleep(0)
             who.voice.channel = self.channel
+
         self.service.create_room = create
         before = SimpleNamespace(channel=None)
         after = SimpleNamespace(channel=lobby)
-        await asyncio.gather(self.service.on_voice_state_update(member, before, after),
-                             self.service.on_voice_state_update(member, before, after))
+        await asyncio.gather(
+            self.service.on_voice_state_update(member, before, after),
+            self.service.on_voice_state_update(member, before, after),
+        )
         self.assertEqual(calls, [3])
 
     def prepare_creation(self):
@@ -200,7 +230,9 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         member.voice = SimpleNamespace(channel=lobby)
         member.move_to = AsyncMock()
         self.guild.create_voice_channel = AsyncMock(return_value=self.channel)
-        self.db.get_lobby = AsyncMock(return_value={"settings_json": {"MaxVoiceChannels": 1, "NameDefaults": {"general": "room"}}})
+        self.db.get_lobby = AsyncMock(
+            return_value={"settings_json": {"MaxVoiceChannels": 1, "NameDefaults": {"general": "room"}}}
+        )
         self.db.get_member_voice_channels = AsyncMock(return_value=[])
         self.db.get_settings_user = AsyncMock(return_value=None)
         return member, lobby
@@ -236,7 +268,9 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         member, _ = self.prepare_creation()
         other = Mock()
         self.guild.get_role.return_value = other
-        result = self.service.build_overwrites(member, {"overwrites": [{"snowflake": 9, "is_role": True, "flags": {"connect": False}}]})
+        result = self.service.build_overwrites(
+            member, {"overwrites": [{"snowflake": 9, "is_role": True, "flags": {"connect": False}}]}
+        )
         self.assertFalse(result[other].connect)
         self.assertTrue(result[member].connect)
         self.assertEqual(set(result), {member, other})

@@ -1,4 +1,5 @@
 """Lobby membership gates, separate from permissions inside created rooms."""
+
 import discord
 
 
@@ -16,8 +17,10 @@ def may_create_room(member, settings):
 
 def lobby_overwrites(channel, role):
     """Other roles/member allows must not bypass the gate; retain unrelated flags."""
-    overwrites = {target: discord.PermissionOverwrite.from_pair(*value.pair())
-                  for target, value in channel.overwrites.items()}
+    overwrites = {
+        target: discord.PermissionOverwrite.from_pair(*value.pair())
+        for target, value in channel.overwrites.items()
+    }
     for target, overwrite in overwrites.items():
         if target != channel.guild.me and overwrite.connect is True:
             overwrite.connect = None
@@ -44,4 +47,6 @@ async def apply_lobby_gate(guild, lobby_id, settings, *, rollback=None):
     if overwrites != original:
         await channel.edit(overwrites=overwrites, reason="Enforce room-creation role gate")
         if rollback is not None:
-            rollback.push_async_callback(channel.edit, overwrites=original, reason="Restore previous lobby gate")
+            rollback.push_async_callback(
+                channel.edit, overwrites=original, reason="Restore previous lobby gate"
+            )

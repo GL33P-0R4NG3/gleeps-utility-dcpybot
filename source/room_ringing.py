@@ -1,20 +1,28 @@
 """Doorbell requests from a public waiting room to occupied private rooms."""
+
 import asyncio
-from copy import deepcopy
 import logging
 import time
+from copy import deepcopy
 from types import SimpleNamespace
 
 import discord
 from discord.ext import commands, tasks
 
-from room_permissions import can_manage_room, apply_member_defaults
+from room_permissions import apply_member_defaults, can_manage_room
 
 log = logging.getLogger(__name__)
 REQUEST_TIMEOUT = 5 * 60
-LOBBY_PERMISSIONS = dict(view_channel=True, connect=True, send_messages=True,
-                         read_message_history=True, speak=True, stream=True,
-                         use_voice_activation=True, use_application_commands=True)
+LOBBY_PERMISSIONS = dict(
+    view_channel=True,
+    connect=True,
+    send_messages=True,
+    read_message_history=True,
+    speak=True,
+    stream=True,
+    use_voice_activation=True,
+    use_application_commands=True,
+)
 LOBBY_HELP = (
     "**🛎️ Ring a private room**\nWhile you are in this channel use `/room ring` and choose an occupied "
     "private room. Someone should let you in shortly. You can stay here while you wait. You can chat, talk or stream in the meantime. "
@@ -25,8 +33,9 @@ LOBBY_HELP = (
 async def private_reply(interaction, text: str, *, view=None):
     # Webhook.send rejects an explicit None view; omit it for plain replies.
     options = {"view": view} if view is not None else {}
-    message = await interaction.followup.send(text, ephemeral=True, wait=True,
-                                             allowed_mentions=discord.AllowedMentions.none(), **options)
+    message = await interaction.followup.send(
+        text, ephemeral=True, wait=True, allowed_mentions=discord.AllowedMentions.none(), **options
+    )
     await message.delete(delay=REQUEST_TIMEOUT)
     return message
 
@@ -40,8 +49,9 @@ class RingConfirmation(discord.ui.View):
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.actor_id:
-            await interaction.response.send_message("This confirmation belongs to another manager.",
-                                                    ephemeral=True, delete_after=60)
+            await interaction.response.send_message(
+                "This confirmation belongs to another manager.", ephemeral=True, delete_after=60
+            )
             return False
         return True
 
@@ -57,7 +67,9 @@ class RingConfirmation(discord.ui.View):
     @discord.ui.button(label="Go back", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, button):
         self.stop()
-        await interaction.response.edit_message(content="Cancelled. Choose an action on the original request.", view=None)
+        await interaction.response.edit_message(
+            content="Cancelled. Choose an action on the original request.", view=None
+        )
         if self.message is not None:
             await self.message.delete(delay=10)
 
@@ -70,8 +82,9 @@ class RingConfirmation(discord.ui.View):
 
 
 class IgnoreReasonModal(discord.ui.Modal, title="Ignore room request"):
-    reason = discord.ui.TextInput(label="Reason (optional)", required=False, max_length=500,
-                                  style=discord.TextStyle.paragraph)
+    reason = discord.ui.TextInput(
+        label="Reason (optional)", required=False, max_length=500, style=discord.TextStyle.paragraph
+    )
 
     def __init__(self, request):
         super().__init__(timeout=REQUEST_TIMEOUT)
@@ -114,7 +127,8 @@ class RingRequest(discord.ui.View):
             if manager_present or member.id not in {person.id for person in occupants}:
                 raise commands.CheckFailure(
                     "Only the owner or managers can respond while one is in the room. "
-                    "Otherwise, someone currently in the room can respond.")
+                    "Otherwise, someone currently in the room can respond."
+                )
         return channel, member
 
     async def notify(self, text: str):
@@ -122,8 +136,13 @@ class RingRequest(discord.ui.View):
             if self.ctx.interaction is not None:
                 await private_reply(self.ctx.interaction, text)
             else:
-                await self.ctx.reply(f"{self.ctx.author.mention} {text}", delete_after=REQUEST_TIMEOUT,
-                                     allowed_mentions=discord.AllowedMentions(users=[self.ctx.author], roles=False, everyone=False))
+                await self.ctx.reply(
+                    f"{self.ctx.author.mention} {text}",
+                    delete_after=REQUEST_TIMEOUT,
+                    allowed_mentions=discord.AllowedMentions(
+                        users=[self.ctx.author], roles=False, everyone=False
+                    ),
+                )
         except discord.HTTPException:
             log.info("Ring result could not be delivered requester_id=%s", self.requester_id)
 
@@ -138,17 +157,21 @@ class RingRequest(discord.ui.View):
         if self.message is not None:
             try:
                 await self.service.bot.db.schedule_ring_cleanup(
-                    self.ctx.guild.id, self.room_id, self.message.id, int(time.time()))
+                    self.ctx.guild.id, self.room_id, self.message.id, int(time.time())
+                )
             except Exception:
                 log.exception("Could not reschedule ring cleanup message_id=%s", self.message.id)
             try:
-                await self.message.edit(content=text, view=self,
-                                        allowed_mentions=discord.AllowedMentions.none())
+                await self.message.edit(
+                    content=text, view=self, allowed_mentions=discord.AllowedMentions.none()
+                )
             except discord.HTTPException:
                 log.info("Ring card could not be updated room_id=%s", self.room_id)
             await self.message.delete(delay=0)
 
-    async def decide(self, interaction, *, allow: bool, reason: str = "", block: bool = False, add_guest: bool = False):
+    async def decide(
+        self, interaction, *, allow: bool, reason: str = "", block: bool = False, add_guest: bool = False
+    ):
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with self.lock:
             if self.done or time.monotonic() >= self.deadline:
@@ -159,8 +182,12 @@ class RingRequest(discord.ui.View):
             try:
                 channel, manager = await self.manager(interaction)
             except (commands.CommandError, discord.NotFound) as error:
-                await private_reply(interaction, str(error) if isinstance(error, commands.CommandError)
-                                                else "The room or member no longer exists.")
+                await private_reply(
+                    interaction,
+                    str(error)
+                    if isinstance(error, commands.CommandError)
+                    else "The room or member no longer exists.",
+                )
                 return
             except discord.HTTPException:
                 await private_reply(interaction, "I couldn't verify your room permissions. Please try again.")
@@ -175,18 +202,31 @@ class RingRequest(discord.ui.View):
                         requester = await self.ctx.guild.fetch_member(self.requester_id)
                         overwrite = channel.overwrites_for(requester)
                         overwrite.connect = False
-                        await channel.set_permissions(requester, overwrite=overwrite,
-                                                      reason=f"Doorbell denied by {manager.id}")
+                        await channel.set_permissions(
+                            requester, overwrite=overwrite, reason=f"Doorbell denied by {manager.id}"
+                        )
                 except (commands.CommandError, discord.HTTPException) as error:
-                    text = str(error) if isinstance(error, commands.CommandError) else "I couldn't set the Connect deny. Check my Manage Permissions access and try again."
+                    text = (
+                        str(error)
+                        if isinstance(error, commands.CommandError)
+                        else "I couldn't set the Connect deny. Check my Manage Permissions access and try again."
+                    )
                     await private_reply(interaction, text)
                     return
-                await self.finish(f"Request denied by {manager.mention}. Joining and ringing this room are now blocked.")
-                await self.notify("Your request was denied. You cannot join or ring this room unless its managers remove the restriction.")
-                await private_reply(interaction, "Connect denied for this person in this room. Future rings here are blocked.")
+                await self.finish(
+                    f"Request denied by {manager.mention}. Joining and ringing this room are now blocked."
+                )
+                await self.notify(
+                    "Your request was denied. You cannot join or ring this room unless its managers remove the restriction."
+                )
+                await private_reply(
+                    interaction, "Connect denied for this person in this room. Future rings here are blocked."
+                )
                 return
             if not allow:
-                text = "Your room request was ignored. You can ring this room again now." + (f" Reason: {reason}" if reason else "")
+                text = "Your room request was ignored. You can ring this room again now." + (
+                    f" Reason: {reason}" if reason else ""
+                )
                 await self.finish(f"Request ignored by {manager.mention}.")
                 await self.notify(text)
                 await private_reply(interaction, "Request ignored.")
@@ -194,7 +234,9 @@ class RingRequest(discord.ui.View):
             try:
                 async with self.service.room_lock(self.room_id):
                     requester = await self.ctx.guild.fetch_member(self.requester_id)
-                    channel = await self.service.validate(requester, self.room_id, expected_lobby=self.lobby_id)
+                    channel = await self.service.validate(
+                        requester, self.room_id, expected_lobby=self.lobby_id
+                    )
                     # Recheck authorization under the same lock used by permission commands.
                     channel, manager = await self.manager(interaction)
                     if add_guest:
@@ -202,31 +244,52 @@ class RingRequest(discord.ui.View):
                         apply_member_defaults(overwrite)
                         overwrite.view_channel = True
                         overwrite.connect = True
-                        await channel.set_permissions(requester, overwrite=overwrite,
-                                                      reason=f"Doorbell guest access granted by {manager.id}")
+                        await channel.set_permissions(
+                            requester,
+                            overwrite=overwrite,
+                            reason=f"Doorbell guest access granted by {manager.id}",
+                        )
                         # A failed move must not hide the successfully saved grant.
                         try:
                             await self.service.admit(requester, channel, manager)
                         except discord.HTTPException:
                             await self.finish("Guest access saved; automatic move failed.")
-                            await self.notify(f"You now have guest access to {channel.mention}. Please join directly; I couldn't move you.")
-                            await private_reply(interaction, "Guest access saved, but the move failed. They can join directly.")
+                            await self.notify(
+                                f"You now have guest access to {channel.mention}. Please join directly; I couldn't move you."
+                            )
+                            await private_reply(
+                                interaction,
+                                "Guest access saved, but the move failed. They can join directly.",
+                            )
                             return
                     else:
                         await self.service.admit(requester, channel, manager)
             except (commands.CommandError, discord.NotFound) as error:
-                text = str(error) if isinstance(error, commands.CommandError) else "The room or requester no longer exists."
+                text = (
+                    str(error)
+                    if isinstance(error, commands.CommandError)
+                    else "The room or requester no longer exists."
+                )
                 await self.finish("Request cancelled: " + text)
                 await self.notify(text)
                 await private_reply(interaction, text)
                 return
             except discord.HTTPException:
-                log.exception("Room admission failed room_id=%s requester_id=%s", self.room_id, self.requester_id)
-                await private_reply(interaction, "Discord refused the guest access update. Check my Manage Permissions access, then retry." if add_guest else "Discord refused the move. Check my Move Members and channel access permissions, then retry.")
+                log.exception(
+                    "Room admission failed room_id=%s requester_id=%s", self.room_id, self.requester_id
+                )
+                await private_reply(
+                    interaction,
+                    "Discord refused the guest access update. Check my Manage Permissions access, then retry."
+                    if add_guest
+                    else "Discord refused the move. Check my Move Members and channel access permissions, then retry.",
+                )
                 return
             await self.finish(f"Request accepted by {manager.mention}.")
-            await self.notify(f"Your request was accepted. You were moved to {channel.mention}."
-                              + (" You also have regular guest access now." if add_guest else ""))
+            await self.notify(
+                f"Your request was accepted. You were moved to {channel.mention}."
+                + (" You also have regular guest access now." if add_guest else "")
+            )
             await private_reply(interaction, "Accepted and moved into the room.")
 
     @discord.ui.button(label="Allow", style=discord.ButtonStyle.success)
@@ -243,22 +306,30 @@ class RingRequest(discord.ui.View):
         try:
             await self.manager(interaction)
         except (commands.CommandError, discord.HTTPException):
-            await private_reply(interaction, "You cannot respond to this request. An owner/manager, or a room occupant when none is present, must handle it.")
+            await private_reply(
+                interaction,
+                "You cannot respond to this request. An owner/manager, or a room occupant when none is present, must handle it.",
+            )
             return
         if self.done or time.monotonic() >= self.deadline:
             await private_reply(interaction, "This request has expired or was already handled.")
             return
         view = RingConfirmation(self, interaction.user.id)
         view.message = await private_reply(
-            interaction, "Deny this person access to this room? This sets an explicit Connect deny and blocks future rings here. "
-            "Go back to keep the request active.", view=view)
+            interaction,
+            "Deny this person access to this room? This sets an explicit Connect deny and blocks future rings here. "
+            "Go back to keep the request active.",
+            view=view,
+        )
 
     @discord.ui.button(label="Ignore with reason", style=discord.ButtonStyle.secondary)
     async def ignore_reason(self, interaction, button):
         # Opening a modal must be the first response, so authorization is repeated
         # on submission rather than delaying this interaction with network calls.
         if self.done or time.monotonic() >= self.deadline:
-            await interaction.response.send_message("This request has expired or was already handled.", ephemeral=True, delete_after=60)
+            await interaction.response.send_message(
+                "This request has expired or was already handled.", ephemeral=True, delete_after=60
+            )
             return
         await interaction.response.send_modal(IgnoreReasonModal(self))
 
@@ -270,7 +341,9 @@ class RingRequest(discord.ui.View):
         async with self.lock:
             if not self.done:
                 await self.finish("Request expired. Automatically ignored after 5 minutes.")
-                await self.notify("Your room request was automatically ignored. You can ring this room again now.")
+                await self.notify(
+                    "Your room request was automatically ignored. You can ring this room again now."
+                )
 
 
 class RoomRinging(commands.Cog):
@@ -341,8 +414,9 @@ class RoomRinging(commands.Cog):
                 raise commands.BadArgument("Choose a voice lobby in this server.")
             if lobbychannel.id in creation_ids:
                 raise commands.BadArgument("The waiting lobby must be separate from room-creation channels.")
-            if (await self.bot.db.get_semi_room(guild.id, lobbychannel.id)
-                    or await self.bot.db.get_voice_channel(guild.id, lobbychannel.id)):
+            if await self.bot.db.get_semi_room(
+                guild.id, lobbychannel.id
+            ) or await self.bot.db.get_voice_channel(guild.id, lobbychannel.id):
                 raise commands.BadArgument("A managed room cannot also be the waiting lobby.")
             lobbychannel = await guild.fetch_channel(lobbychannel.id)
             original = lobbychannel.overwrites
@@ -351,14 +425,22 @@ class RoomRinging(commands.Cog):
                 for name in LOBBY_PERMISSIONS:
                     if getattr(overwrite, name) is False:
                         setattr(overwrite, name, None)
-            overwrites.setdefault(guild.default_role, discord.PermissionOverwrite()).update(**LOBBY_PERMISSIONS)
-            await lobbychannel.edit(overwrites=overwrites, reason="Open the doorbell waiting lobby to everyone")
-            rollback.push_async_callback(lobbychannel.edit, overwrites=original, reason="Restore waiting lobby")
+            overwrites.setdefault(guild.default_role, discord.PermissionOverwrite()).update(
+                **LOBBY_PERMISSIONS
+            )
+            await lobbychannel.edit(
+                overwrites=overwrites, reason="Open the doorbell waiting lobby to everyone"
+            )
+            rollback.push_async_callback(
+                lobbychannel.edit, overwrites=original, reason="Restore waiting lobby"
+            )
         else:
             lobbychannel = await guild.create_voice_channel(
-                "🛎️ Lobby", category=creation_channel.category,
+                "🛎️ Lobby",
+                category=creation_channel.category,
                 overwrites={guild.default_role: discord.PermissionOverwrite(**LOBBY_PERMISSIONS)},
-                reason="Private-room doorbell waiting lobby")
+                reason="Private-room doorbell waiting lobby",
+            )
             rollback.push_async_callback(lobbychannel.delete, reason="Roll back unrecorded waiting lobby")
         return lobbychannel
 
@@ -366,8 +448,11 @@ class RoomRinging(commands.Cog):
         """Reuse the recorded guide, preserving its wording; recreate it if deleted."""
         guild = lobbychannel.guild
         async with self.bot.get_cog("SemiRooms").lock(("ring-help", guild.id, lobbychannel.id)):
-            rows = [row for row in await self.bot.db.list_lobbies(guild.id)
-                    if row["settings_json"].get("RingLobbyID") == lobbychannel.id]
+            rows = [
+                row
+                for row in await self.bot.db.list_lobbies(guild.id)
+                if row["settings_json"].get("RingLobbyID") == lobbychannel.id
+            ]
             message = None
             message_ids = {row["settings_json"].get("RingHelpMessageID") for row in rows}
             for message_id in message_ids - {None}:
@@ -380,7 +465,9 @@ class RoomRinging(commands.Cog):
                 message = await lobbychannel.send(LOBBY_HELP, allowed_mentions=discord.AllowedMentions.none())
             for row in rows:
                 if row["settings_json"].get("RingHelpMessageID") != message.id:
-                    await self.bot.db.update_lobby_setting(guild.id, row["lobby_id"], "RingHelpMessageID", message.id)
+                    await self.bot.db.update_lobby_setting(
+                        guild.id, row["lobby_id"], "RingHelpMessageID", message.id
+                    )
             return message
 
     async def validate_configuration(self, guild, creation_channel, lobbychannel=None):
@@ -393,8 +480,9 @@ class RoomRinging(commands.Cog):
             raise commands.BadArgument("Choose a voice lobby in this server.")
         if lobbychannel.id == creation_channel.id or await self.bot.db.get_lobby(guild.id, lobbychannel.id):
             raise commands.BadArgument("The waiting lobby must be separate from room-creation channels.")
-        if (await self.bot.db.get_semi_room(guild.id, lobbychannel.id)
-                or await self.bot.db.get_voice_channel(guild.id, lobbychannel.id)):
+        if await self.bot.db.get_semi_room(guild.id, lobbychannel.id) or await self.bot.db.get_voice_channel(
+            guild.id, lobbychannel.id
+        ):
             raise commands.BadArgument("A managed room cannot also be the waiting lobby.")
 
     async def validate(self, member, room_id: int, *, expected_lobby: int | None = None):
@@ -416,7 +504,9 @@ class RoomRinging(commands.Cog):
         channel = await guild.fetch_channel(room_id)
         if not isinstance(channel, discord.VoiceChannel) or channel.guild.id != guild.id:
             raise commands.BadArgument("Choose a private voice room in this server.")
-        paired = [item for item in private_lobbies if item["settings_json"].get("RingLobbyID") == voice.channel.id]
+        paired = [
+            item for item in private_lobbies if item["settings_json"].get("RingLobbyID") == voice.channel.id
+        ]
         in_section = False
         for item in paired:
             try:
@@ -436,7 +526,9 @@ class RoomRinging(commands.Cog):
             raise commands.BadArgument("You already have access to that room; you can join it directly.")
         personal = channel.overwrites_for(member)
         if personal.connect is False or personal.view_channel is False:
-            raise commands.CheckFailure("This room explicitly denies your access. Ringing cannot bypass that restriction.")
+            raise commands.CheckFailure(
+                "This room explicitly denies your access. Ringing cannot bypass that restriction."
+            )
         # Also respect specific role bans; the default @everyone deny is the doorbell's purpose.
         for role in member.roles:
             if role.id == guild.default_role.id:
@@ -450,9 +542,17 @@ class RoomRinging(commands.Cog):
             raise commands.BadArgument("That room is full. Try again when a place is available.")
         bot_permissions = channel.permissions_for(guild.me)
         lobby_permissions = voice.channel.permissions_for(guild.me)
-        if not (bot_permissions.view_channel and bot_permissions.connect and bot_permissions.send_messages
-                and bot_permissions.embed_links and bot_permissions.move_members and lobby_permissions.move_members):
-            raise commands.BadArgument("I need channel access, Send Messages, Embed Links and Move Members to handle this request.")
+        if not (
+            bot_permissions.view_channel
+            and bot_permissions.connect
+            and bot_permissions.send_messages
+            and bot_permissions.embed_links
+            and bot_permissions.move_members
+            and lobby_permissions.move_members
+        ):
+            raise commands.BadArgument(
+                "I need channel access, Send Messages, Embed Links and Move Members to handle this request."
+            )
         return channel
 
     async def admit(self, requester, channel, manager):
@@ -468,41 +568,62 @@ class RoomRinging(commands.Cog):
             if previous is not None and time.monotonic() >= previous.deadline:
                 await previous.on_timeout()
             if key in self.pending:
-                raise commands.BadArgument("You already have a pending ring for this room. Wait for a response or its 5-minute expiry.")
+                raise commands.BadArgument(
+                    "You already have a pending ring for this room. Wait for a response or its 5-minute expiry."
+                )
             member = await ctx.guild.fetch_member(ctx.author.id)
             channel = await self.validate(member, channel.id)
             if sum(request.room_id == channel.id for request in self.pending.values()) >= 5:
-                raise commands.BadArgument("That room already has several requests waiting. Please try later.")
+                raise commands.BadArgument(
+                    "That room already has several requests waiting. Please try later."
+                )
             request = RingRequest(self, ctx, channel.id, member.voice.channel.id)
-            embed = discord.Embed(title="🛎️ Someone is at the door!", colour=discord.Colour.blurple(),
-                                  description=f"{member.mention} would like to join.\n"
-                                  "Owner or managers: **Allow** to move them in, or **Ignore**. "
-                                  "If none is in the room, a current occupant can respond instead. "
-                                  "**Add guest** grants regular access and moves them in. **Deny** blocks future rings after confirmation. A reason is optional via **Ignore with reason**.")
-            embed.set_footer(text="Expires in 5 minutes. Allow is for this visit only; Add guest saves access. Requests do not survive a bot restart.")
+            embed = discord.Embed(
+                title="🛎️ Someone is at the door!",
+                colour=discord.Colour.blurple(),
+                description=f"{member.mention} would like to join.\n"
+                "Owner or managers: **Allow** to move them in, or **Ignore**. "
+                "If none is in the room, a current occupant can respond instead. "
+                "**Add guest** grants regular access and moves them in. **Deny** blocks future rings after confirmation. A reason is optional via **Ignore with reason**.",
+            )
+            embed.set_footer(
+                text="Expires in 5 minutes. Allow is for this visit only; Add guest saves access. Requests do not survive a bot restart."
+            )
             self.pending[key] = request
             try:
                 row = await self.bot.db.get_semi_room(ctx.guild.id, channel.id)
                 if row is None:
                     raise commands.BadArgument("That private room was removed. Please choose another room.")
                 occupants = [person for person in channel.members if not person.bot]
-                present_managers = [person for person in occupants if can_manage_room(channel, person, row["owner_id"])]
+                present_managers = [
+                    person for person in occupants if can_manage_room(channel, person, row["owner_id"])
+                ]
                 recipients = {person.id for person in (present_managers or occupants)}
                 mentions = [discord.Object(id=user_id) for user_id in sorted(recipients)]
                 request.message = await channel.send(
-                    " ".join(f"<@{person.id}>" for person in mentions[:80]), embed=embed, view=request,
-                    allowed_mentions=discord.AllowedMentions(users=mentions[:80], roles=False, everyone=False))
-                await self.bot.db.schedule_ring_cleanup(ctx.guild.id, channel.id, request.message.id,
-                                                        int(time.time()) + REQUEST_TIMEOUT + 10)
+                    " ".join(f"<@{person.id}>" for person in mentions[:80]),
+                    embed=embed,
+                    view=request,
+                    allowed_mentions=discord.AllowedMentions(
+                        users=mentions[:80], roles=False, everyone=False
+                    ),
+                )
+                await self.bot.db.schedule_ring_cleanup(
+                    ctx.guild.id, channel.id, request.message.id, int(time.time()) + REQUEST_TIMEOUT + 10
+                )
                 # Keep mentions within Discord's message and allowed-mentions limits.
                 for offset in range(80, len(mentions), 80):
-                    batch = mentions[offset:offset + 80]
+                    batch = mentions[offset : offset + 80]
                     notification = await channel.send(
                         " ".join(f"<@{person.id}>" for person in batch),
-                        reference=request.message, mention_author=False, delete_after=REQUEST_TIMEOUT,
-                        allowed_mentions=discord.AllowedMentions(users=batch, roles=False, everyone=False))
-                    await self.bot.db.schedule_ring_cleanup(ctx.guild.id, channel.id, notification.id,
-                                                            int(time.time()) + REQUEST_TIMEOUT)
+                        reference=request.message,
+                        mention_author=False,
+                        delete_after=REQUEST_TIMEOUT,
+                        allowed_mentions=discord.AllowedMentions(users=batch, roles=False, everyone=False),
+                    )
+                    await self.bot.db.schedule_ring_cleanup(
+                        ctx.guild.id, channel.id, notification.id, int(time.time()) + REQUEST_TIMEOUT
+                    )
 
             except Exception:
                 self.pending.pop(key, None)
@@ -514,15 +635,22 @@ class RoomRinging(commands.Cog):
                         log.warning("Failed to remove incomplete ring message_id=%s", request.message.id)
                 raise
             request.expiry_task = asyncio.create_task(request.expire_at_deadline())
-            await ctx.reply("Doorbell rung! Stay in the lobby while the room's owner or managers respond.",
-                            ephemeral=True, delete_after=REQUEST_TIMEOUT, allowed_mentions=discord.AllowedMentions.none())
+            await ctx.reply(
+                "Doorbell rung! Stay in the lobby while the room's owner or managers respond.",
+                ephemeral=True,
+                delete_after=REQUEST_TIMEOUT,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member, before, after):
         if member.bot or before.channel == after.channel:
             return
-        requests = [request for (guild_id, user_id, _), request in self.pending.items()
-                    if guild_id == member.guild.id and user_id == member.id]
+        requests = [
+            request
+            for (guild_id, user_id, _), request in self.pending.items()
+            if guild_id == member.guild.id and user_id == member.id
+        ]
         for request in requests:
             if after.channel is None or after.channel.id != request.lobby_id:
                 async with request.lock:
@@ -532,8 +660,11 @@ class RoomRinging(commands.Cog):
             return
         try:
             rows = await self.bot.db.list_lobbies(member.guild.id)
-            if not any(row["settings_json"].get("RingLobbyID") == after.channel.id
-                       and row["settings_json"]["RoomMode"] == "semi" for row in rows):
+            if not any(
+                row["settings_json"].get("RingLobbyID") == after.channel.id
+                and row["settings_json"]["RoomMode"] == "semi"
+                for row in rows
+            ):
                 return
             # CooldownMapping only needs guild and author for the member bucket.
             event = SimpleNamespace(guild=member.guild, author=member)
@@ -541,15 +672,24 @@ class RoomRinging(commands.Cog):
                 return
             try:
                 guide = await self.usage_message(after.channel)
-                reference = discord.MessageReference(message_id=guide.id, channel_id=after.channel.id,
-                                                       guild_id=member.guild.id, fail_if_not_exists=False)
+                reference = discord.MessageReference(
+                    message_id=guide.id,
+                    channel_id=after.channel.id,
+                    guild_id=member.guild.id,
+                    fail_if_not_exists=False,
+                )
             except discord.HTTPException:
                 reference = None  # Still greet the member if the guide cannot be fetched.
             message = await after.channel.send(
-                member.mention, delete_after=60, reference=reference, mention_author=False,
-                allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
-            await self.bot.db.schedule_ring_cleanup(member.guild.id, after.channel.id, message.id,
-                                                    int(time.time()) + 60)
+                member.mention,
+                delete_after=60,
+                reference=reference,
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
+            )
+            await self.bot.db.schedule_ring_cleanup(
+                member.guild.id, after.channel.id, message.id, int(time.time()) + 60
+            )
         except discord.HTTPException:
             log.info("Lobby join ping unavailable channel_id=%s", after.channel.id)
         except Exception:

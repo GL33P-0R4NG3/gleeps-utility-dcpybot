@@ -1,7 +1,7 @@
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
@@ -10,10 +10,10 @@ import discord
 from discord.ext import commands
 
 from data.db_helper import DBHelper
-from room_ringing import RoomRinging, RingRequest, IgnoreReasonModal, RingConfirmation, LOBBY_PERMISSIONS
+from room_ringing import LOBBY_PERMISSIONS, IgnoreReasonModal, RingConfirmation, RingRequest, RoomRinging
 from semi_rooms import SemiRooms
+from test_room_features import discord_error, permission_fixture
 from utility_bot import set_lobby
-from test_room_features import permission_fixture, discord_error
 
 
 class RingingTests(unittest.IsolatedAsyncioTestCase):
@@ -35,15 +35,20 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.room.members = [self.owner]
         self.room.send = AsyncMock(return_value=Mock(id=200, edit=AsyncMock(), delete=AsyncMock()))
         self.room.edit = AsyncMock()
+
         async def set_permissions(target, *, overwrite, reason):
             self.room.overwrites[target] = overwrite
+
         self.room.set_permissions = AsyncMock(side_effect=set_permissions)
         self.room.permissions_for.side_effect = lambda member: (
-            discord.Permissions.all() if member.id == self.guild.me.id else discord.Permissions.none())
-        self.creation = Mock(spec=discord.VoiceChannel, id=30, guild=self.guild,
-                             category_id=50, category=Mock())
-        self.lobby = Mock(spec=discord.VoiceChannel, id=40, guild=self.guild, category_id=50,
-                          mention="<#40>", overwrites={})
+            discord.Permissions.all() if member.id == self.guild.me.id else discord.Permissions.none()
+        )
+        self.creation = Mock(
+            spec=discord.VoiceChannel, id=30, guild=self.guild, category_id=50, category=Mock()
+        )
+        self.lobby = Mock(
+            spec=discord.VoiceChannel, id=40, guild=self.guild, category_id=50, mention="<#40>", overwrites={}
+        )
         self.lobby.permissions_for.return_value = discord.Permissions.all()
         self.lobby.edit = AsyncMock()
         self.lobby.send = AsyncMock(return_value=Mock(id=201))
@@ -51,10 +56,12 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.lobby.delete = AsyncMock()
         self.guild.create_voice_channel = AsyncMock(return_value=self.lobby)
         self.channels = {20: self.room, 30: self.creation, 40: self.lobby}
+
         async def fetch_channel(channel_id):
             if channel_id not in self.channels:
                 raise discord_error()
             return self.channels[channel_id]
+
         self.guild.fetch_channel = AsyncMock(side_effect=fetch_channel)
         self.people = {person.id: person for person in (self.owner, self.manager, self.guest)}
         for member in self.people.values():
@@ -71,15 +78,22 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.semi = SemiRooms(self.bot, self.db)
         self.bot.get_cog.return_value = self.semi
         self.service = RoomRinging(self.bot)
-        self.ctx = Mock(guild=self.guild, author=self.guest, reply=AsyncMock(),
-                        interaction=Mock(followup=Mock(send=AsyncMock())),
-                        message=Mock(guild=self.guild, author=self.guest))
+        self.ctx = Mock(
+            guild=self.guild,
+            author=self.guest,
+            reply=AsyncMock(),
+            interaction=Mock(followup=Mock(send=AsyncMock())),
+            message=Mock(guild=self.guild, author=self.guest),
+        )
         self.addAsyncCleanup(self.service.cog_unload)
 
     def interaction(self, member=None):
-        return Mock(guild_id=1, user=member or self.manager,
-                    response=Mock(defer=AsyncMock(), send_message=AsyncMock(), send_modal=AsyncMock()),
-                    followup=Mock(send=AsyncMock()))
+        return Mock(
+            guild_id=1,
+            user=member or self.manager,
+            response=Mock(defer=AsyncMock(), send_message=AsyncMock(), send_modal=AsyncMock()),
+            followup=Mock(send=AsyncMock()),
+        )
 
     async def request(self):
         await self.service.ring(self.ctx, self.room)
@@ -88,10 +102,12 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
     async def test_ignore_plain_replies_omit_none_view(self):
         request = await self.request()
         interaction = self.interaction()
+
         async def strict_send(*args, **kwargs):
             if "view" in kwargs and kwargs["view"] is None:
                 raise TypeError("Webhook.send does not accept view=None")
             return Mock(delete=AsyncMock())
+
         interaction.followup.send.side_effect = strict_send
         self.ctx.interaction.followup.send.side_effect = strict_send
         await request.ignore.callback(interaction)
@@ -158,7 +174,9 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         interaction = self.interaction()
         await request.decide(interaction, allow=True)
         await request.decide(self.interaction(), allow=True)
-        self.guest.move_to.assert_awaited_once_with(self.room, reason=f"Doorbell accepted by {self.manager.id}")
+        self.guest.move_to.assert_awaited_once_with(
+            self.room, reason=f"Doorbell accepted by {self.manager.id}"
+        )
         self.assertEqual(before, {target: flags.pair() for target, flags in self.room.overwrites.items()})
         self.assertTrue(request.done)
         self.assertFalse(self.service.pending)
@@ -258,7 +276,9 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["settings_json"]["RingLobbyID"], 99)
 
     async def test_setup_reuses_lobby_and_opens_restricted_overwrites(self):
-        self.lobby.overwrites = {self.guest: discord.PermissionOverwrite(connect=False, speak=False, manage_channels=True)}
+        self.lobby.overwrites = {
+            self.guest: discord.PermissionOverwrite(connect=False, speak=False, manage_channels=True)
+        }
         await self.configure_lobby()
         self.assertIn("/room ring", self.lobby.send.await_args.args[0])
         self.assertNotIn("delete_after", self.lobby.send.await_args.kwargs)
@@ -385,8 +405,10 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         request = await self.request()
         self.room.overwrites[self.guest].attach_files = False
         await request.add_guest.callback(self.interaction())
-        self.assertEqual([button.label for button in request.children],
-                         ["Allow", "Ignore", "Deny", "Ignore with reason", "Add guest"])
+        self.assertEqual(
+            [button.label for button in request.children],
+            ["Allow", "Ignore", "Deny", "Ignore with reason", "Add guest"],
+        )
         overwrite = self.room.overwrites[self.guest]
         self.assertTrue(overwrite.connect)
         self.assertTrue(overwrite.view_channel)
@@ -435,7 +457,9 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_effective_join_access_rejects_ring_before_lower_priority_denies(self):
         self.room.overwrites[self.role].connect = False
-        self.room.permissions_for.side_effect = lambda member: discord.Permissions(view_channel=True, connect=True)
+        self.room.permissions_for.side_effect = lambda member: discord.Permissions(
+            view_channel=True, connect=True
+        )
         with self.assertRaisesRegex(commands.BadArgument, "already have access.*join it directly"):
             await self.service.ring(self.ctx, self.room)
         self.room.send.assert_not_awaited()
@@ -450,7 +474,6 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         await request.decide(self.interaction(), allow=True)
         self.guest.move_to.assert_not_awaited()
         self.assertTrue(request.done)
-
 
     async def test_occupant_can_accept_when_no_manager_is_present(self):
         self.room.overwrites[self.manager.roles[-1]].manage_channels = False
@@ -490,7 +513,6 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.lobby.send.assert_not_awaited()
         self.lobby.fetch_message.return_value.edit.assert_not_called()
 
-
     async def test_ring_mentions_only_present_managers(self):
         self.room.members = [self.manager]
         await self.request()
@@ -508,11 +530,17 @@ class RingingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sent.kwargs["allowed_mentions"].everyone)
         self.assertFalse(sent.kwargs["allowed_mentions"].roles)
 
-
     async def test_large_fallback_pings_every_occupant_in_bounded_messages(self):
-        people = [Mock(spec=discord.Member, id=1000 + index, bot=False,
-                       guild_permissions=discord.Permissions.none(), roles=[self.guild.default_role])
-                  for index in range(82)]
+        people = [
+            Mock(
+                spec=discord.Member,
+                id=1000 + index,
+                bot=False,
+                guild_permissions=discord.Permissions.none(),
+                roles=[self.guild.default_role],
+            )
+            for index in range(82)
+        ]
         self.room.members = people
         self.room.send.side_effect = [Mock(id=200, edit=AsyncMock(), delete=AsyncMock()), Mock(id=202)]
         await self.request()

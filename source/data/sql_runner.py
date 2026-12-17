@@ -1,11 +1,12 @@
 """Bounded, transactional SQL execution against only the bot's database."""
+
 import asyncio
-from contextlib import closing
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
 import sqlite3
 import time
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 
 
 @dataclass
@@ -20,12 +21,32 @@ class SQLResult:
 def run_sql(path: str, statement: str, *, seconds: float = 3.0) -> SQLResult:
     if not statement.strip() or len(statement) > 10_000:
         raise ValueError("Enter one SQL statement, up to 10,000 characters.")
-    readonly_pragmas = {"table_info", "table_xinfo", "table_list", "index_list", "index_info",
-                        "foreign_key_list", "foreign_key_check", "integrity_check", "quick_check"}
-    read_actions = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION,
-                    sqlite3.SQLITE_RECURSIVE, sqlite3.SQLITE_PRAGMA}
-    blocked = {sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH, sqlite3.SQLITE_TRANSACTION,
-               sqlite3.SQLITE_SAVEPOINT, sqlite3.SQLITE_CREATE_VTABLE, sqlite3.SQLITE_DROP_VTABLE}
+    readonly_pragmas = {
+        "table_info",
+        "table_xinfo",
+        "table_list",
+        "index_list",
+        "index_info",
+        "foreign_key_list",
+        "foreign_key_check",
+        "integrity_check",
+        "quick_check",
+    }
+    read_actions = {
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+        sqlite3.SQLITE_RECURSIVE,
+        sqlite3.SQLITE_PRAGMA,
+    }
+    blocked = {
+        sqlite3.SQLITE_ATTACH,
+        sqlite3.SQLITE_DETACH,
+        sqlite3.SQLITE_TRANSACTION,
+        sqlite3.SQLITE_SAVEPOINT,
+        sqlite3.SQLITE_CREATE_VTABLE,
+        sqlite3.SQLITE_DROP_VTABLE,
+    }
     mutating = False
 
     def authorize(action, arg1, arg2, database, trigger):
@@ -34,7 +55,11 @@ def run_sql(path: str, statement: str, *, seconds: float = 3.0) -> SQLResult:
             return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_PRAGMA and (arg1 or "").lower() not in readonly_pragmas:
             return sqlite3.SQLITE_DENY
-        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in {"load_extension", "readfile", "writefile"}:
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in {
+            "load_extension",
+            "readfile",
+            "writefile",
+        }:
             return sqlite3.SQLITE_DENY
         if action not in read_actions:
             mutating = True
@@ -57,7 +82,7 @@ def run_sql(path: str, statement: str, *, seconds: float = 3.0) -> SQLResult:
         try:
             conn.execute("BEGIN IMMEDIATE" if mutating else "BEGIN")
             if mutating:
-                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
                 backup_path = Path(f"{path}.sql-backup-{stamp}.db")
                 # A separate reader can back up while this connection reserves the
                 # writer lock. Backing up the writer itself would wait on itself.

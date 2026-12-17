@@ -9,15 +9,17 @@ from unittest.mock import AsyncMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 from discord.ext import commands
+
 from data.db_helper import DBHelper
 from idle_voice import IdleVoice
+from music import Music, Request, Session, Track, resolve_track, wait_for_voice_encryption, youtube_query
 from music_queue_view import QueueView
-from music import Music, Request, Session, Track, resolve_track, youtube_query, wait_for_voice_encryption
 
 
 class MusicTests(unittest.IsolatedAsyncioTestCase):
     async def test_prebuffer_absorbs_stall_and_refills_in_order(self):
         from music import MusicAudio
+
         stalled = threading.Event()
         resume = threading.Event()
         packets = iter([b"OpusHead", b"OpusTags", b"a", b"b", b"c", b"d", b"e", b""])
@@ -30,9 +32,12 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
                     raise TimeoutError("test producer stalled")
             return packet
 
-        with patch.object(discord.FFmpegOpusAudio, "__init__", return_value=None), patch.object(
-                discord.FFmpegOpusAudio, "read", side_effect=read_packet) as reader, patch.object(
-                discord.FFmpegOpusAudio, "cleanup"), patch.object(MusicAudio, "buffer_frames", 3):
+        with (
+            patch.object(discord.FFmpegOpusAudio, "__init__", return_value=None),
+            patch.object(discord.FFmpegOpusAudio, "read", side_effect=read_packet) as reader,
+            patch.object(discord.FFmpegOpusAudio, "cleanup"),
+            patch.object(MusicAudio, "buffer_frames", 3),
+        ):
             audio = MusicAudio("test")
             try:
                 self.assertTrue(await asyncio.wait_for(asyncio.to_thread(audio.prime), 2))
@@ -64,19 +69,29 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
 
     def test_inputs(self):
         self.assertEqual(youtube_query("some song"), "ytsearch1:some song")
-        self.assertEqual(youtube_query("https://youtu.be/dQw4w9WgXcQ?t=30"),
-                         "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertEqual(
+            youtube_query("https://youtu.be/dQw4w9WgXcQ?t=30"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
         with self.assertRaises(commands.BadArgument):
             youtube_query("https://example.org/video")
 
     async def test_extractor_error_is_distinct_from_empty_search(self):
         link = "https://www.youtube.com/watch?v=YDI3p1hIvdE"
         self.assertEqual(youtube_query(link), link)
-        process = Mock(returncode=1, communicate=AsyncMock(return_value=(
-            b"", b"ERROR: Sign in to confirm your age https://example.org/?secret=123")))
-        with patch("music.COOKIE_FILE", new=Mock(is_file=lambda: False)), patch(
-                "music.asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=process):
-            with self.assertLogs("music", level="WARNING"), self.assertRaises(commands.CommandError) as caught:
+        process = Mock(
+            returncode=1,
+            communicate=AsyncMock(
+                return_value=(b"", b"ERROR: Sign in to confirm your age https://example.org/?secret=123")
+            ),
+        )
+        with (
+            patch("music.COOKIE_FILE", new=Mock(is_file=lambda: False)),
+            patch("music.asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=process),
+        ):
+            with (
+                self.assertLogs("music", level="WARNING"),
+                self.assertRaises(commands.CommandError) as caught,
+            ):
                 await resolve_track(link)
             self.assertIn("confirm your age", str(caught.exception))
             self.assertNotIn("secret", str(caught.exception))
@@ -85,11 +100,20 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
                 await resolve_track("ytsearch1:song")
 
     async def test_optional_cookie_file(self):
-        process = Mock(returncode=0, communicate=AsyncMock(return_value=(b'{"title":"song","id":"YDI3p1hIvdE","format_id":"251"}', b"")))
+        process = Mock(
+            returncode=0,
+            communicate=AsyncMock(
+                return_value=(b'{"title":"song","id":"YDI3p1hIvdE","format_id":"251"}', b"")
+            ),
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "yt-cookies.txt"
-            with patch("music.COOKIE_FILE", path), patch("music.asyncio.create_subprocess_exec",
-                    new_callable=AsyncMock, return_value=process) as launch:
+            with (
+                patch("music.COOKIE_FILE", path),
+                patch(
+                    "music.asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=process
+                ) as launch,
+            ):
                 await resolve_track("ytsearch1:song")
                 self.assertNotIn("--cookies", launch.await_args.args)
                 path.touch()
@@ -117,8 +141,12 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_tools_do_not_block_startup_or_start_voice(self):
         for missing in (("ffmpeg",), ("yt-dlp",), ("ffmpeg", "yt-dlp")):
-            with self.subTest(missing=missing), patch(
-                "music.shutil.which", side_effect=lambda tool: None if tool in missing else tool
+            with (
+                self.subTest(missing=missing),
+                patch(
+                    "music.shutil.which",
+                    side_effect=lambda tool, missing=missing: None if tool in missing else tool,
+                ),
             ):
                 cog = Music()
                 with self.assertLogs("music", level="WARNING") as logs:
@@ -165,9 +193,14 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         voice.channel = channel
         voice.is_playing.return_value = voice.is_paused.return_value = False
         voice.play.side_effect = lambda source, after: after(None)
-        with patch("music.shutil.which", return_value="tool"), patch("music.resolve_track",
-                new_callable=AsyncMock, return_value=("Song", "YDI3p1hIvdE", "251")) as lookup, patch(
-                "music.MusicAudio") as audio, patch("music.stream_track") as stream:
+        with (
+            patch("music.shutil.which", return_value="tool"),
+            patch(
+                "music.resolve_track", new_callable=AsyncMock, return_value=("Song", "YDI3p1hIvdE", "251")
+            ) as lookup,
+            patch("music.MusicAudio") as audio,
+            patch("music.stream_track") as stream,
+        ):
             stream.return_value.poll.return_value = 0
             await Music.play.callback(Music(), ctx, query="song")
             lookup.assert_not_awaited()
@@ -234,16 +267,19 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_removing_prefetched_track_prepares_next_while_song_plays(self):
         from music import next_track
+
         session = Session(Mock(), playing=True)
         chat = Mock()
         requests = [Request(name, chat) for name in ("removed", "kept")]
         for request in requests:
             session.enqueue(request)
         prepared = asyncio.Queue()
+
         async def prepare(request):
             track = Mock(request=request)
             prepared.put_nowait(track)
             return track
+
         with patch("music.prepare_track", side_effect=prepare):
             task = asyncio.create_task(next_track(session))
             first = await asyncio.wait_for(prepared.get(), 1)
@@ -365,6 +401,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         prefetched = asyncio.Event()
         prepared = []
         callbacks = asyncio.Queue()
+
         async def prepare(request):
             prepared.append(request.query)
             if request.query == "bad":
@@ -372,6 +409,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             if request.query == "second":
                 prefetched.set()
             return tracks[request.query]
+
         voice.play.side_effect = lambda source, after: callbacks.put_nowait(after)
         with patch("music.prepare_track", side_effect=prepare), patch("music.IDLE_TIMEOUT", 0.05):
             session.worker = asyncio.create_task(cog.run_session(bot, 1, session))
@@ -384,8 +422,10 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
                 callback = await asyncio.wait_for(callbacks.get(), 1)
                 callback(None)
             await asyncio.wait_for(asyncio.gather(session.worker, return_exceptions=True), 2)
-        self.assertEqual([call.args[0] for call in voice.play.call_args_list],
-                         [tracks[name].source for name in ("first", "second", "third")])
+        self.assertEqual(
+            [call.args[0] for call in voice.play.call_args_list],
+            [tracks[name].source for name in ("first", "second", "third")],
+        )
         voice.disconnect.assert_awaited_once_with(force=True)
         self.assertFalse(cog.sessions)
         self.assertFalse(bot.voice_activity)

@@ -1,13 +1,15 @@
 # db_helper.py
-import aiosqlite
 import json
 import logging
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
+from typing import Any
+
+import aiosqlite
 
 from settings import normalize_settings
-from typing import Optional, Dict, Any, AsyncGenerator
 
 
 class DBHelper:
@@ -39,7 +41,7 @@ class DBHelper:
                 semi_columns = await cur.fetchall()
             migrate_semi = any(row[1] == "role_id" and row[3] for row in semi_columns)
             if legacy or migrate_semi:
-                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
                 backup = Path(f"{self.path}.backup-{stamp}.db")
                 async with aiosqlite.connect(backup) as target:
                     await db.backup(target)
@@ -136,7 +138,9 @@ class DBHelper:
                 async with db.execute("PRAGMA foreign_key_check") as cur:
                     violations = await cur.fetchall()
                 if violations:
-                    raise RuntimeError(f"Database contains orphaned records; migration rolled back: {violations}")
+                    raise RuntimeError(
+                        f"Database contains orphaned records; migration rolled back: {violations}"
+                    )
                 await db.commit()
             except Exception:
                 await db.rollback()
@@ -145,12 +149,10 @@ class DBHelper:
     # -------------------------------------------------------------------------------
     #  GUILD helpers
     # -------------------------------------------------------------------------------
-    async def get_settings_guild(self, guild_id: int) -> Dict[str, Any]:
+    async def get_settings_guild(self, guild_id: int) -> dict[str, Any]:
         """Return the JSON dict stored in guilds.settings_json. Creates row if missing."""
         async with self.connect() as db:
-            async with db.execute(
-                "SELECT settings_json FROM guilds WHERE guild_id = ?", (guild_id,)
-            ) as cur:
+            async with db.execute("SELECT settings_json FROM guilds WHERE guild_id = ?", (guild_id,)) as cur:
                 row = await cur.fetchone()
                 if row:
                     return normalize_settings(json.loads(row[0]))
@@ -160,16 +162,17 @@ class DBHelper:
                 await db.commit()
                 return normalize_settings({})
 
-    async def set_play_role(self, guild_id: int, role_id: Optional[int]) -> None:
+    async def set_play_role(self, guild_id: int, role_id: int | None) -> None:
         async with self.connect() as db:
             await db.execute(
                 """INSERT INTO guilds (guild_id, settings_json) VALUES (?, json_object('PlayRoleID', ?))
                    ON CONFLICT(guild_id) DO UPDATE SET
                    settings_json = json_set(guilds.settings_json, '$.PlayRoleID', ?)""",
-                (guild_id, role_id, role_id))
+                (guild_id, role_id, role_id),
+            )
             await db.commit()
 
-    async def set_settings_guild(self, guild_id: int, settings: Dict[str, Any]) -> None:
+    async def set_settings_guild(self, guild_id: int, settings: dict[str, Any]) -> None:
         """
         Replace the whole ``settings_json`` for a guild with the supplied dict.
         """
@@ -188,7 +191,7 @@ class DBHelper:
     # -------------------------------------------------------------------------------
     #  USER helpers (settings scoped to guild, lobby and user)
     # -------------------------------------------------------------------------------
-    async def get_settings_user(self, guild_id: int, lobby_id: int, user_id: int) -> None | Dict[str, Any]:
+    async def get_settings_user(self, guild_id: int, lobby_id: int, user_id: int) -> None | dict[str, Any]:
         """Fetch settings_json for a (guild_id, lobby_id, user_id) key. Returns None if missing."""
         async with self.connect() as db:
             async with db.execute(
@@ -205,11 +208,7 @@ class DBHelper:
                 return None
 
     async def set_settings_user(
-            self,
-            guild_id: int,
-            lobby_id: int,
-            user_id: int,
-            settings: Dict[str, Any]
+        self, guild_id: int, lobby_id: int, user_id: int, settings: dict[str, Any]
     ) -> None:
         """
         Replace settings for a user in a specific lobby.
@@ -231,16 +230,17 @@ class DBHelper:
     #  VOICE‑CHANNEL helpers
     # -------------------------------------------------------------------------------
     async def set_voice_channel(
-            self, *,
-            channel_id: int,
-            guild_id: int,
-            lobby_id: int,
-            owner_id: int,
-            channel_name: str,
-            save_settings: bool = True,
-            purpose: str = "general",
-            private: bool = False,
-            extra: Optional[Dict[str, Any]] = None,
+        self,
+        *,
+        channel_id: int,
+        guild_id: int,
+        lobby_id: int,
+        owner_id: int,
+        channel_name: str,
+        save_settings: bool = True,
+        purpose: str = "general",
+        private: bool = False,
+        extra: dict[str, Any] | None = None,
     ) -> int:
         """
         Insert a new temporary voice‑channel row.
@@ -271,7 +271,7 @@ class DBHelper:
             await db.commit()
             return cursor.lastrowid
 
-    async def get_voice_channel(self, guild_id: int, channel_id: int) -> Optional[Dict[str, Any]]:
+    async def get_voice_channel(self, guild_id: int, channel_id: int) -> dict[str, Any] | None:
         """Fetch a voice‑channel row by its Discord ``channel_id``."""
         async with self.connect() as db:
             async with db.execute(
@@ -321,14 +321,12 @@ class DBHelper:
                 WHERE guild_id = ?
                 AND lobby_id = ?
                 """,
-                (guild_id, lobby_id)
+                (guild_id, lobby_id),
             ) as cur:
                 row = await cur.fetchone()
                 return row[0]
 
-    async def set_voice_channel_settings(
-        self, channel_id: int, settings: Dict[str, Any]
-    ) -> None:
+    async def set_voice_channel_settings(self, channel_id: int, settings: dict[str, Any]) -> None:
         """
         Replace the whole ``settings_json`` for a temporary voice channel.
         """
@@ -344,7 +342,7 @@ class DBHelper:
             await db.commit()
 
     async def update_voice_last_disconnect(
-        self, guild_id: int, channel_id: int, timestamp: Optional[int] = None
+        self, guild_id: int, channel_id: int, timestamp: int | None = None
     ) -> None:
         """
         Update the ``last_dc_time`` column (used for expiry or “when did it close”).
@@ -389,7 +387,9 @@ class DBHelper:
                 """,
                 (guild_id, lobby_id, channel_id),
             )
-            await db.execute("DELETE FROM room_openers WHERE guild_id=? AND channel_id=?", (guild_id, channel_id))
+            await db.execute(
+                "DELETE FROM room_openers WHERE guild_id=? AND channel_id=?", (guild_id, channel_id)
+            )
             await db.commit()
 
     # -------------------------------------------------------------------------------
@@ -399,7 +399,7 @@ class DBHelper:
         self,
         guild_id: int,
         lobby_id: int,
-        settings_json: Optional[Dict[str, Any]] = None,
+        settings_json: dict[str, Any] | None = None,
     ) -> None:
         """Save the complete configuration without replacing the parent of existing rooms."""
         settings = json.dumps(normalize_settings(settings_json or {}))
@@ -414,9 +414,7 @@ class DBHelper:
             )
             await db.commit()
 
-    async def get_lobby(
-        self, guild_id: int, lobby_id: int
-    ) -> Optional[Dict[str, Any]]:
+    async def get_lobby(self, guild_id: int, lobby_id: int) -> dict[str, Any] | None:
         """Retrieve a lobby row (or None)."""
         async with self.connect() as db:
             async with db.execute(
@@ -438,7 +436,7 @@ class DBHelper:
                     "settings_json": normalize_settings(json.loads(settings_json[0] or "{}")),
                 }
 
-    async def get_settings_lobby(self, guild_id: int, lobby_id: int) -> Dict[str, Any]:
+    async def get_settings_lobby(self, guild_id: int, lobby_id: int) -> dict[str, Any]:
         """Return validated lobby settings, or defaults when the lobby is missing."""
         async with self.connect() as db:
             async with db.execute(
@@ -450,9 +448,7 @@ class DBHelper:
 
                 return normalize_settings({})
 
-    async def update_lobby_setting(
-        self, guild_id: int, lobby_id: int, key: str, value: Any
-    ) -> None:
+    async def update_lobby_setting(self, guild_id: int, lobby_id: int, key: str, value: Any) -> None:
         """Atomically set a single JSON key for a lobby."""
         async with self.connect() as db:
             await db.execute(
@@ -489,12 +485,20 @@ class DBHelper:
 
     async def delete_settings_user(self, guild_id: int, lobby_id: int, user_id: int) -> None:
         async with self.connect() as db:
-            await db.execute("DELETE FROM users WHERE guild_id=? AND lobby_id=? AND user_id=?",
-                             (guild_id, lobby_id, user_id))
+            await db.execute(
+                "DELETE FROM users WHERE guild_id=? AND lobby_id=? AND user_id=?",
+                (guild_id, lobby_id, user_id),
+            )
             await db.commit()
 
-    async def set_semi_room(self, guild_id: int, channel_id: int, owner_id: int,
-                            role_id: Optional[int] = None, created_role: bool = False) -> None:
+    async def set_semi_room(
+        self,
+        guild_id: int,
+        channel_id: int,
+        owner_id: int,
+        role_id: int | None = None,
+        created_role: bool = False,
+    ) -> None:
         async with self.connect() as db:
             await db.execute(
                 "INSERT INTO semi_rooms (guild_id,channel_id,owner_id,role_id,created_role) VALUES (?,?,?,?,?)",
@@ -502,15 +506,16 @@ class DBHelper:
             )
             await db.commit()
 
-    async def get_semi_room(self, guild_id: int, channel_id: int) -> Optional[dict]:
+    async def get_semi_room(self, guild_id: int, channel_id: int) -> dict | None:
         async with self.connect() as db:
             db.row_factory = aiosqlite.Row
-            async with db.execute("SELECT * FROM semi_rooms WHERE guild_id=? AND channel_id=?",
-                                  (guild_id, channel_id)) as cur:
+            async with db.execute(
+                "SELECT * FROM semi_rooms WHERE guild_id=? AND channel_id=?", (guild_id, channel_id)
+            ) as cur:
                 row = await cur.fetchone()
                 return dict(row) if row else None
 
-    async def list_semi_rooms(self, guild_id: Optional[int] = None) -> list[dict]:
+    async def list_semi_rooms(self, guild_id: int | None = None) -> list[dict]:
         async with self.connect() as db:
             db.row_factory = aiosqlite.Row
             query = "SELECT * FROM semi_rooms"
@@ -521,25 +526,33 @@ class DBHelper:
             async with db.execute(query, params) as cur:
                 return [dict(row) for row in await cur.fetchall()]
 
-    async def update_semi_state(self, channel_id: int, *, hidden: bool,
-                                expires_at: Optional[int]) -> None:
+    async def update_semi_state(self, channel_id: int, *, hidden: bool, expires_at: int | None) -> None:
         async with self.connect() as db:
-            await db.execute("UPDATE semi_rooms SET hidden=?,expires_at=? WHERE channel_id=?",
-                             (int(hidden), expires_at, channel_id))
+            await db.execute(
+                "UPDATE semi_rooms SET hidden=?,expires_at=? WHERE channel_id=?",
+                (int(hidden), expires_at, channel_id),
+            )
             await db.commit()
 
     async def delete_semi_room(self, guild_id: int, channel_id: int) -> None:
         async with self.connect() as db:
-            await db.execute("DELETE FROM semi_rooms WHERE guild_id=? AND channel_id=?",
-                             (guild_id, channel_id))
-            await db.execute("DELETE FROM room_openers WHERE guild_id=? AND channel_id=?", (guild_id, channel_id))
+            await db.execute(
+                "DELETE FROM semi_rooms WHERE guild_id=? AND channel_id=?", (guild_id, channel_id)
+            )
+            await db.execute(
+                "DELETE FROM room_openers WHERE guild_id=? AND channel_id=?", (guild_id, channel_id)
+            )
             await db.commit()
 
     async def list_lobbies(self, guild_id):
         async with self.connect() as db:
-            async with db.execute("SELECT lobby_id, settings_json FROM lobbies WHERE guild_id=?", (guild_id,)) as cur:
-                return [{"lobby_id": row[0], "settings_json": normalize_settings(json.loads(row[1]))}
-                        for row in await cur.fetchall()]
+            async with db.execute(
+                "SELECT lobby_id, settings_json FROM lobbies WHERE guild_id=?", (guild_id,)
+            ) as cur:
+                return [
+                    {"lobby_id": row[0], "settings_json": normalize_settings(json.loads(row[1]))}
+                    for row in await cur.fetchall()
+                ]
 
     async def list_lobby_locks(self, guild_id):
         async with self.connect() as db:
@@ -549,33 +562,44 @@ class DBHelper:
 
     async def save_lobby_lock(self, guild_id, lobby_id, user_id, previous_connect):
         async with self.connect() as db:
-            await db.execute("INSERT OR IGNORE INTO semi_lobby_locks VALUES (?,?,?,?)",
-                             (guild_id, lobby_id, user_id, previous_connect))
+            await db.execute(
+                "INSERT OR IGNORE INTO semi_lobby_locks VALUES (?,?,?,?)",
+                (guild_id, lobby_id, user_id, previous_connect),
+            )
             await db.commit()
 
     async def delete_lobby_lock(self, guild_id, lobby_id, user_id):
         async with self.connect() as db:
-            await db.execute("DELETE FROM semi_lobby_locks WHERE guild_id=? AND lobby_id=? AND user_id=?",
-                             (guild_id, lobby_id, user_id))
+            await db.execute(
+                "DELETE FROM semi_lobby_locks WHERE guild_id=? AND lobby_id=? AND user_id=?",
+                (guild_id, lobby_id, user_id),
+            )
             await db.commit()
 
     async def list_room_openers(self, guild_id: int, channel_id: int) -> set[int]:
         # Legacy user_id column also stores role IDs; Discord snowflakes are globally unique.
         async with self.connect() as db:
-            async with db.execute("SELECT user_id FROM room_openers WHERE guild_id=? AND channel_id=?",
-                                  (guild_id, channel_id)) as cur:
+            async with db.execute(
+                "SELECT user_id FROM room_openers WHERE guild_id=? AND channel_id=?", (guild_id, channel_id)
+            ) as cur:
                 return {row[0] for row in await cur.fetchall()}
 
-    async def schedule_ring_cleanup(self, guild_id: int, channel_id: int, message_id: int, delete_at: int) -> None:
+    async def schedule_ring_cleanup(
+        self, guild_id: int, channel_id: int, message_id: int, delete_at: int
+    ) -> None:
         async with self.connect() as db:
-            await db.execute("INSERT INTO ring_message_cleanup VALUES (?,?,?,?) "
-                             "ON CONFLICT(message_id) DO UPDATE SET delete_at=excluded.delete_at",
-                             (guild_id, channel_id, message_id, delete_at))
+            await db.execute(
+                "INSERT INTO ring_message_cleanup VALUES (?,?,?,?) "
+                "ON CONFLICT(message_id) DO UPDATE SET delete_at=excluded.delete_at",
+                (guild_id, channel_id, message_id, delete_at),
+            )
             await db.commit()
 
     async def due_ring_messages(self, now: int) -> list[tuple[int, int, int]]:
         async with self.connect() as db:
-            async with db.execute("SELECT guild_id,channel_id,message_id FROM ring_message_cleanup WHERE delete_at<=?", (now,)) as cursor:
+            async with db.execute(
+                "SELECT guild_id,channel_id,message_id FROM ring_message_cleanup WHERE delete_at<=?", (now,)
+            ) as cursor:
                 return await cursor.fetchall()
 
     async def delete_ring_cleanup(self, message_id: int) -> None:
@@ -586,7 +610,11 @@ class DBHelper:
     async def replace_room_openers(self, guild_id: int, channel_id: int, user_ids: set[int]) -> None:
         """Replace a room's opener grants atomically; callers hold its room lock."""
         async with self.connect() as db:
-            await db.execute("DELETE FROM room_openers WHERE guild_id=? AND channel_id=?", (guild_id, channel_id))
-            await db.executemany("INSERT INTO room_openers VALUES (?,?,?)",
-                                 [(guild_id, channel_id, user_id) for user_id in user_ids])
+            await db.execute(
+                "DELETE FROM room_openers WHERE guild_id=? AND channel_id=?", (guild_id, channel_id)
+            )
+            await db.executemany(
+                "INSERT INTO room_openers VALUES (?,?,?)",
+                [(guild_id, channel_id, user_id) for user_id in user_ids],
+            )
             await db.commit()

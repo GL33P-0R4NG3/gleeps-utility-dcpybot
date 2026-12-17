@@ -1,11 +1,11 @@
 import asyncio
-from contextlib import closing
-from pathlib import Path
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -14,12 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 import discord
 from discord.ext import commands
 from discord.ext.commands.view import StringView
+
 from data.db_helper import DBHelper
 from data.sql_runner import execute_sql, run_sql
-from room_commands import RoomCommands, DeleteRoomView
+from room_commands import DeleteRoomView, RoomCommands
 from room_permissions import can_manage_room, visibility_overwrites
 from semi_rooms import SemiRooms
-from sql_console import SQLConsole, SQLView, SQLModal
+from sql_console import SQLConsole, SQLModal, SQLView
 from voice_channels import VoiceChannels
 
 
@@ -32,10 +33,26 @@ def permission_fixture():
     access = Mock(spec=discord.Role, id=2, permissions=discord.Permissions.none())
     manager_role = Mock(spec=discord.Role, id=3, permissions=discord.Permissions.none())
     owner = Mock(spec=discord.Member, id=10, roles=[everyone], guild_permissions=discord.Permissions.none())
-    manager = Mock(spec=discord.Member, id=11, roles=[everyone, manager_role], guild_permissions=discord.Permissions.none())
-    guest = Mock(spec=discord.Member, id=12, roles=[everyone, access], guild_permissions=discord.Permissions.none())
-    bot_member = Mock(spec=discord.Member, id=13, roles=[everyone], guild_permissions=discord.Permissions.none())
-    guild = Mock(id=1, owner_id=999, default_role=everyone, me=bot_member, members=[owner, manager, guest, bot_member], unavailable=False)
+    manager = Mock(
+        spec=discord.Member,
+        id=11,
+        roles=[everyone, manager_role],
+        guild_permissions=discord.Permissions.none(),
+    )
+    guest = Mock(
+        spec=discord.Member, id=12, roles=[everyone, access], guild_permissions=discord.Permissions.none()
+    )
+    bot_member = Mock(
+        spec=discord.Member, id=13, roles=[everyone], guild_permissions=discord.Permissions.none()
+    )
+    guild = Mock(
+        id=1,
+        owner_id=999,
+        default_role=everyone,
+        me=bot_member,
+        members=[owner, manager, guest, bot_member],
+        unavailable=False,
+    )
     channel = Mock(spec=discord.VoiceChannel, id=20, guild=guild)
     guild.fetch_channel = AsyncMock(return_value=channel)
     channel.overwrites = {
@@ -46,7 +63,9 @@ def permission_fixture():
         guest: discord.PermissionOverwrite(view_channel=True, speak=False),
         bot_member: discord.PermissionOverwrite(view_channel=True, manage_channels=True),
     }
-    channel.overwrites_for.side_effect = lambda who: channel.overwrites.get(who, discord.PermissionOverwrite())
+    channel.overwrites_for.side_effect = lambda who: channel.overwrites.get(
+        who, discord.PermissionOverwrite()
+    )
     return channel, owner, manager, guest, access
 
 
@@ -62,8 +81,10 @@ class PermissionTests(unittest.TestCase):
         view_bit = discord.Permissions(view_channel=True).value
         for target, overwrite in hidden.items():
             old = channel.overwrites.get(target, discord.PermissionOverwrite())
-            self.assertEqual(tuple(p.value & ~view_bit for p in overwrite.pair()),
-                             tuple(p.value & ~view_bit for p in old.pair()))
+            self.assertEqual(
+                tuple(p.value & ~view_bit for p in overwrite.pair()),
+                tuple(p.value & ~view_bit for p in old.pair()),
+            )
         channel.overwrites = hidden
         shown = visibility_overwrites(channel, owner.id, False)
         self.assertTrue(all(item.view_channel for item in shown.values()))
@@ -72,8 +93,10 @@ class PermissionTests(unittest.TestCase):
         self.assertFalse(shown[guest].speak)
 
     def test_visibility_never_adds_users_roles_or_bots(self):
-        channel, owner, manager, guest, access = permission_fixture()
-        admin_bot = Mock(spec=discord.Member, id=99, guild_permissions=discord.Permissions(administrator=True))
+        channel, owner, manager, _guest, _access = permission_fixture()
+        admin_bot = Mock(
+            spec=discord.Member, id=99, guild_permissions=discord.Permissions(administrator=True)
+        )
         channel.guild.members.append(admin_bot)
         original_targets = set(channel.overwrites)
         hidden = visibility_overwrites(channel, owner.id, True)
@@ -84,13 +107,13 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(set(visibility_overwrites(channel, owner.id, False)), original_targets)
 
     def test_visibility_does_not_reinsert_deleted_default_or_bot_overwrites(self):
-        channel, owner, manager, guest, access = permission_fixture()
+        channel, owner, _manager, _guest, _access = permission_fixture()
         del channel.overwrites[channel.guild.default_role]
         del channel.overwrites[channel.guild.me]
         self.assertEqual(set(visibility_overwrites(channel, owner.id, True)), set(channel.overwrites))
 
     def test_manager_resolution_ignores_visibility_but_respects_explicit_denial(self):
-        channel, owner, manager, guest, access = permission_fixture()
+        channel, owner, manager, guest, _access = permission_fixture()
         channel.overwrites[manager] = discord.PermissionOverwrite(view_channel=False)
         self.assertTrue(can_manage_room(channel, manager, owner.id))
         channel.overwrites[manager].manage_channels = False
@@ -101,7 +124,8 @@ class PermissionTests(unittest.TestCase):
 class LobbyGateTests(unittest.TestCase):
     def test_gate_requires_role_even_for_administrator(self):
         from lobby_access import may_create_room
-        channel, owner, manager, guest, access = permission_fixture()
+
+        channel, owner, _manager, guest, access = permission_fixture()
         for member in (owner, guest):
             member.guild = channel.guild
         settings = {"GateRoleID": access.id}
@@ -112,6 +136,7 @@ class LobbyGateTests(unittest.TestCase):
 
     def test_other_role_and_member_allows_cannot_bypass_gate(self):
         from lobby_access import lobby_overwrites
+
         channel, owner, manager, guest, access = permission_fixture()
         updated = lobby_overwrites(channel, access)
         self.assertFalse(updated[channel.guild.default_role].connect)
@@ -123,7 +148,6 @@ class LobbyGateTests(unittest.TestCase):
         self.assertFalse(updated[guest].speak)
 
 
-
 class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -132,13 +156,17 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.db.init()
         await self.db.get_settings_guild(1)
         await self.db.set_lobby(1, 2)
-        await self.db.set_voice_channel(channel_id=20, guild_id=1, lobby_id=2, owner_id=10, channel_name="room")
+        await self.db.set_voice_channel(
+            channel_id=20, guild_id=1, lobby_id=2, owner_id=10, channel_name="room"
+        )
 
     async def test_sql_read_update_and_backup(self):
         result = await execute_sql(self.db.path, "SELECT channel_id FROM voice_channels")
         self.assertEqual(result.rows, [[20]])
         self.assertIsNone(result.backup)
-        result = await execute_sql(self.db.path, "UPDATE voice_channels SET channel_name='new' WHERE channel_id=20")
+        result = await execute_sql(
+            self.db.path, "UPDATE voice_channels SET channel_name='new' WHERE channel_id=20"
+        )
         self.assertEqual(result.changes, 1)
         self.assertEqual((await self.db.get_voice_channel(1, 20))["channel_name"], "new")
         with closing(sqlite3.connect(Path(self.temp.name) / result.backup)) as backup:
@@ -152,23 +180,40 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_sql_cte_delete_and_schema_queries(self):
         result = await execute_sql(self.db.path, "PRAGMA table_info(semi_rooms)")
         self.assertTrue(any(row[1] == "owner_id" for row in result.rows))
-        result = await execute_sql(self.db.path, "WITH chosen AS (SELECT 20 AS id) DELETE FROM voice_channels WHERE channel_id IN (SELECT id FROM chosen)")
+        result = await execute_sql(
+            self.db.path,
+            "WITH chosen AS (SELECT 20 AS id) DELETE FROM voice_channels WHERE channel_id IN (SELECT id FROM chosen)",
+        )
         self.assertEqual(result.changes, 1)
         self.assertIsNotNone(result.backup)
         self.assertIsNone(await self.db.get_voice_channel(1, 20))
 
     async def test_sql_rejects_external_files_and_multiple_statements(self):
-        for statement in ("ATTACH DATABASE 'external.db' AS x", "PRAGMA foreign_keys=OFF", "SELECT load_extension('bad')", "SELECT 1; DELETE FROM voice_channels", "COMMIT"):
+        for statement in (
+            "ATTACH DATABASE 'external.db' AS x",
+            "PRAGMA foreign_keys=OFF",
+            "SELECT load_extension('bad')",
+            "SELECT 1; DELETE FROM voice_channels",
+            "COMMIT",
+        ):
             with self.subTest(statement=statement), self.assertRaises(sqlite3.Error):
                 await execute_sql(self.db.path, statement)
         self.assertIsNotNone(await self.db.get_voice_channel(1, 20))
 
     async def test_sql_time_and_result_limits(self):
-        result = await execute_sql(self.db.path, "WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<200) SELECT n FROM x")
+        result = await execute_sql(
+            self.db.path,
+            "WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<200) SELECT n FROM x",
+        )
         self.assertEqual(len(result.rows), 100)
         self.assertTrue(result.truncated)
         with self.assertRaises(sqlite3.OperationalError):
-            await asyncio.to_thread(run_sql, self.db.path, "WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x) SELECT sum(n) FROM x", seconds=0.01)
+            await asyncio.to_thread(
+                run_sql,
+                self.db.path,
+                "WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x) SELECT sum(n) FROM x",
+                seconds=0.01,
+            )
 
     async def test_semi_room_uniqueness_and_roundtrip(self):
         await self.db.set_semi_room(1, 21, 10, 30, True)
@@ -230,7 +275,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         return service, guild, member, channel, role
 
     async def test_private_creation_requires_gate_role_on_lobby_and_command_paths(self):
-        service, guild, member, channel, access = self.semi_creation_fixture()
+        service, guild, member, _channel, _access = self.semi_creation_fixture()
         member.roles = []
         await self.db.update_lobby_setting(1, 2, "RoomMode", "semi")
         await self.db.update_lobby_setting(1, 2, "GateRoleID", 99)
@@ -251,7 +296,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         member.move_to.assert_awaited_once()
 
     async def test_lobby_event_does_not_pass_gate_role_into_private_room(self):
-        service, guild, member, channel, access = self.semi_creation_fixture()
+        service, _guild, member, _channel, _access = self.semi_creation_fixture()
         member.roles = [Mock(id=99)]
         member.bot = False
         member.display_name = "Owner"
@@ -259,12 +304,14 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.db.update_lobby_setting(1, 2, "AccessRoleID", 99)
         lobby = Mock(id=2)
         service.create_room = AsyncMock()
-        await service.on_voice_state_update(member, SimpleNamespace(channel=None), SimpleNamespace(channel=lobby))
+        await service.on_voice_state_update(
+            member, SimpleNamespace(channel=None), SimpleNamespace(channel=lobby)
+        )
         self.assertEqual(len(service.create_room.await_args.args), 3)
         self.assertNotIn("role", service.create_room.await_args.kwargs)
 
     async def test_semi_lobby_creates_and_moves_owner(self):
-        service, guild, member, channel, role = self.semi_creation_fixture()
+        service, _guild, member, channel, _role = self.semi_creation_fixture()
         lobby = Mock(id=2)
         member.voice = SimpleNamespace(channel=lobby)
         member.move_to = AsyncMock()
@@ -273,7 +320,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await self.db.get_semi_room(1, 21))
 
     async def test_existing_owner_forced_into_lobby_is_noop(self):
-        service, guild, member, channel, role = self.semi_creation_fixture()
+        service, guild, member, channel, _role = self.semi_creation_fixture()
         await self.db.set_semi_room(1, 21, 10, 30, True)
         member.move_to = AsyncMock()
         result = await service.create_room(member, None, "Private room", source_lobby=Mock())
@@ -284,7 +331,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         channel.send.assert_not_awaited()
 
     async def test_failed_lobby_move_rolls_back_room_without_touching_roles(self):
-        service, guild, member, channel, role = self.semi_creation_fixture()
+        service, _guild, member, channel, role = self.semi_creation_fixture()
         lobby = Mock()
         member.voice = SimpleNamespace(channel=lobby)
         member.move_to = AsyncMock(side_effect=discord_error(discord.Forbidden))
@@ -302,12 +349,18 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         guild.get_member.return_value = member
         overwrite = discord.PermissionOverwrite(connect=True, speak=False)
         lobby = Mock()
-        lobby.overwrites_for.side_effect = lambda target: discord.PermissionOverwrite.from_pair(*overwrite.pair())
+        lobby.overwrites_for.side_effect = lambda target: discord.PermissionOverwrite.from_pair(
+            *overwrite.pair()
+        )
+
         async def apply(target, *, overwrite=None, reason=None):
             saved = overwrite
             state[0] = saved
+
         state = [overwrite]
-        lobby.overwrites_for.side_effect = lambda target: discord.PermissionOverwrite.from_pair(*state[0].pair())
+        lobby.overwrites_for.side_effect = lambda target: discord.PermissionOverwrite.from_pair(
+            *state[0].pair()
+        )
         lobby.set_permissions = AsyncMock(side_effect=apply)
         guild.fetch_channel = AsyncMock(return_value=lobby)
         await SemiRooms(Mock(), self.db).sync_lobby_locks(guild)
@@ -327,7 +380,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         guild.create_voice_channel.assert_not_awaited()
 
     async def test_semi_creation_creates_owner_only_room_without_roles(self):
-        service, guild, member, channel, role = self.semi_creation_fixture()
+        service, guild, member, channel, _role = self.semi_creation_fixture()
         created = await service.create_room(member, None, "Private room")
         self.assertIs(created, channel)
         guild.create_role.assert_not_awaited()
@@ -346,7 +399,7 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
         service.set_visibility.assert_awaited_once_with(channel, 10, hidden=True)
 
     async def test_welcome_failure_does_not_undo_private_room(self):
-        service, guild, member, channel, role = self.semi_creation_fixture()
+        service, _guild, member, channel, role = self.semi_creation_fixture()
         channel.send.side_effect = discord_error(discord.Forbidden)
         with self.assertLogs("semi_rooms", level="WARNING"):
             await service.create_room(member, None, "Private room")
@@ -372,8 +425,10 @@ class FeatureDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_confirmed_deletion_clears_saved_preset_after_event(self):
         await self.db.set_settings_user(1, 2, 10, {"channel_name": "old saved name"})
         channel, member, _, _, _ = permission_fixture()
+
         async def native_event(**kwargs):
             await self.db.delete_voice_channel(1, 2, 20)
+
         channel.delete = AsyncMock(side_effect=native_event)
         guild = channel.guild
         guild.fetch_member = AsyncMock(return_value=member)
@@ -454,7 +509,9 @@ class SemiRoomLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_old_deadline_is_shortened_to_five_minutes(self):
         self.row["expires_at"] = int(time.time()) + 850
         await self.service.reconcile_room(self.row)
-        self.assertAlmostEqual(self.db.update_semi_state.await_args.kwargs["expires_at"], int(time.time()) + 300, delta=2)
+        self.assertAlmostEqual(
+            self.db.update_semi_state.await_args.kwargs["expires_at"], int(time.time()) + 300, delta=2
+        )
 
     async def test_native_room_delete_releases_lobby_lock(self):
         self.service.sync_lobby_locks = AsyncMock()
@@ -476,8 +533,11 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         channel.set_permissions = AsyncMock()
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         row = {"owner_id": owner.id if owns else 9999, "channel_id": channel.id}
-        db = Mock(list_semi_rooms=AsyncMock(return_value=[row]), get_semi_room=AsyncMock(return_value=row),
-                  get_member_voice_channels=AsyncMock(return_value=[]))
+        db = Mock(
+            list_semi_rooms=AsyncMock(return_value=[row]),
+            get_semi_room=AsyncMock(return_value=row),
+            get_member_voice_channels=AsyncMock(return_value=[]),
+        )
         bot = Mock(db=db)
         bot.get_cog.return_value = SemiRooms(bot, db)
         ctx = Mock(author=owner, guild=channel.guild, reply=AsyncMock())
@@ -510,7 +570,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.guild.fetch_channel.assert_not_awaited()
 
     async def test_fix_admin_without_channel_only_considers_own_rooms(self):
-        cog, ctx, channel = self.fix_fixture()
+        cog, ctx, _channel = self.fix_fixture()
         ctx.author.guild_permissions.administrator = True
         cog.bot.db.list_semi_rooms.return_value = [{"owner_id": 12345, "channel_id": 99}]
         await cog.fix.callback(cog, ctx)
@@ -542,7 +602,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("deleted", ctx.reply.await_args.args[0])
 
     async def test_lobby_command_order_and_everyone_converter(self):
-        from utility_bot import set_lobby, AccessRoleConverter
+        from utility_bot import AccessRoleConverter, set_lobby
+
         self.assertEqual(list(set_lobby.clean_params), ["mode", "channel", "role", "lobbychannel"])
         ctx = Mock()
         converter = AccessRoleConverter()
@@ -568,6 +629,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_setlobby_without_role_preserves_existing_gate_without_creating_roles(self):
         from utility_bot import set_lobby
+
         role = Mock(id=99)
         role.is_default.return_value = False
         ctx = Mock(reply=AsyncMock())
@@ -615,7 +677,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(item.disabled for item in view.children))
 
     async def test_manager_grant_and_hidden_visibility_are_one_edit(self):
-        channel, owner, manager, guest, _ = permission_fixture()
+        channel, owner, _manager, guest, _ = permission_fixture()
         channel.edit = AsyncMock()
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         service = SemiRooms(Mock(), Mock())
@@ -640,7 +702,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(overwrite.connect)
 
     async def test_batch_access_does_not_grant_management_or_expose_hidden_room(self):
-        channel, owner, manager, guest, _ = permission_fixture()
+        channel, owner, _manager, guest, _ = permission_fixture()
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         channel.edit = AsyncMock()
         bot = Mock()
@@ -688,12 +750,14 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         channel.edit.assert_not_awaited()
 
     async def test_user_deny_revokes_manager_without_disconnect(self):
-        channel, owner, manager, guest, _ = permission_fixture()
+        channel, owner, manager, _guest, _ = permission_fixture()
         channel.guild.fetch_channel = AsyncMock(return_value=channel)
         channel.edit = AsyncMock()
         manager.voice = SimpleNamespace(channel=channel)
         manager.move_to = AsyncMock()
-        channel.overwrites[manager] = discord.PermissionOverwrite(manage_channels=True, manage_permissions=True, connect=True)
+        channel.overwrites[manager] = discord.PermissionOverwrite(
+            manage_channels=True, manage_permissions=True, connect=True
+        )
         bot = Mock()
         bot.db.list_room_openers = AsyncMock(return_value=set())
         bot.db.replace_room_openers = AsyncMock()
@@ -714,7 +778,9 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         member = Mock(id=10)
         with patch.object(commands.MemberConverter, "convert", new=AsyncMock(return_value=member)):
             self.assertEqual(await cog.parse_members(Mock(), "<@10>, <@10>"), [member])
-        with patch.object(commands.MemberConverter, "convert", new=AsyncMock(side_effect=commands.BadArgument("unknown"))):
+        with patch.object(
+            commands.MemberConverter, "convert", new=AsyncMock(side_effect=commands.BadArgument("unknown"))
+        ):
             with self.assertRaises(commands.BadArgument):
                 await cog.parse_members(Mock(), "unknown")
 

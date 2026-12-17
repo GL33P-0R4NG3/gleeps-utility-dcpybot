@@ -1,18 +1,18 @@
-from pathlib import Path
-import tempfile
 import sys
+import tempfile
 import unittest
-from types import SimpleNamespace
-from unittest.mock import Mock, AsyncMock
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 
 import discord
+
 from data.db_helper import DBHelper
 from room_commands import RoomCommands
-from semi_rooms import SemiRooms
 from room_help import RoomHelpView
-from test_room_features import permission_fixture, discord_error
+from semi_rooms import SemiRooms
+from test_room_features import discord_error, permission_fixture
 
 
 class OpenerTests(unittest.IsolatedAsyncioTestCase):
@@ -28,9 +28,11 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.channel.voice_states = {}
         self.channel.guild.fetch_channel = AsyncMock(return_value=self.channel)
         self.channel.guild.get_channel.return_value = self.channel
+
         async def edit(**kwargs):
             self.channel.overwrites = kwargs["overwrites"]
             return self.channel
+
         self.channel.edit = AsyncMock(side_effect=edit)
         self.bot = Mock(db=self.db)
         self.bot.get_guild.return_value = self.channel.guild
@@ -108,6 +110,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
     async def test_guest_cannot_grant_opener_access(self):
         self.ctx.author = self.guest
         from discord.ext import commands
+
         with self.assertRaises(commands.CheckFailure):
             await self.change(opener=True, enabled=True)
         self.channel.edit.assert_not_awaited()
@@ -126,6 +129,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.author = self.guest
         self.channel.edit.reset_mock()
         from discord.ext import commands
+
         with self.assertRaises(commands.CheckFailure):
             await self.change(management=True, enabled=True)
         self.channel.edit.assert_not_awaited()
@@ -135,7 +139,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.guest.guild_permissions.administrator = True
         await self.change([self.manager], management=False, enabled=True)
         self.channel.edit.assert_awaited_once()
-        mode, row = await self.cog.managed_room(self.channel, self.guest)
+        _mode, row = await self.cog.managed_room(self.channel, self.guest)
         self.assertEqual(row["owner_id"], self.owner.id)
 
     async def test_admin_fix_repairs_owner_not_admin(self):
@@ -197,9 +201,12 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mixed_member_role_mentions_deduplicated(self):
         from unittest.mock import patch
+
         role = self.guest.roles[1]
-        with patch("room_commands.commands.MemberConverter.convert", new=AsyncMock(return_value=self.guest)), \
-             patch("room_commands.commands.RoleConverter.convert", new=AsyncMock(return_value=role)):
+        with (
+            patch("room_commands.commands.MemberConverter.convert", new=AsyncMock(return_value=self.guest)),
+            patch("room_commands.commands.RoleConverter.convert", new=AsyncMock(return_value=role)),
+        ):
             result = await self.cog.parse_members(self.ctx, "<@12>, <@&2> <@12>")
         self.assertEqual(result, [self.guest, role])
 
@@ -235,8 +242,9 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.list_room_openers(1, 20), {self.guest.id})
 
     async def test_manager_full_channel_permissions_and_demotion(self):
-        from room_permissions import ROOM_PERMISSIONS, ROOM_MODERATION_PERMISSIONS
+        from room_permissions import ROOM_MODERATION_PERMISSIONS, ROOM_PERMISSIONS
         from voice_channels import OWNER_PERMISSIONS
+
         self.assertEqual(OWNER_PERMISSIONS, ROOM_PERMISSIONS)
         for name in ("create_events", "manage_events", "set_voice_channel_status", "bypass_slowmode"):
             self.assertTrue(ROOM_PERMISSIONS[name])
@@ -254,6 +262,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_guests_and_openers_get_everyday_permissions_only(self):
         from room_permissions import ROOM_MEMBER_PERMISSIONS, ROOM_MODERATION_PERMISSIONS
+
         for opener in (False, True):
             self.channel.overwrites[self.guest] = discord.PermissionOverwrite()
             await self.change(enabled=True, opener=opener)
@@ -279,6 +288,7 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_visibility_uses_fresh_permissions_and_preserves_connect_states(self):
         from copy import copy
+
         for connect in (True, False, None):
             stale = copy(self.channel)
             stale.overwrites = {self.guest: discord.PermissionOverwrite(connect=None)}
@@ -290,8 +300,10 @@ class OpenerTests(unittest.IsolatedAsyncioTestCase):
                 await self.service.set_visibility(stale, self.owner.id, hidden=hidden)
                 self.assertIs(self.channel.overwrites[self.guest].connect, connect)
                 for target, flags in self.channel.overwrites.items():
-                    self.assertEqual(tuple(p.value & ~view_bit for p in flags.pair()),
-                                     tuple(p.value & ~view_bit for p in original[target]))
+                    self.assertEqual(
+                        tuple(p.value & ~view_bit for p in flags.pair()),
+                        tuple(p.value & ~view_bit for p in original[target]),
+                    )
 
 
 if __name__ == "__main__":

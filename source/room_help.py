@@ -1,4 +1,5 @@
 """First-time welcome and persistent, read-only setup help for private rooms."""
+
 import discord
 
 
@@ -15,16 +16,24 @@ def welcome_embed():
         ),
         colour=discord.Colour.blurple(),
     )
-    embed.add_field(name="Who can join?", value=(
-        "Only you have access initially (server administrators retain their normal access). "
-        "Use `/room user add` to let people join, or "
-        "`/room opener add` to let them reopen it without management. Use `/room manager add` for full room management. Choose your room in the channel picker and mention members or existing roles. "
-        "No server roles are created."
-    ), inline=False)
-    embed.add_field(name="Need a hand?", value=(
-        "Use **Setup help** below for a quick guide. If you accidentally remove your own "
-        "Manage Channel permission, use **`/room fix`** in any server text channel."
-    ), inline=False)
+    embed.add_field(
+        name="Who can join?",
+        value=(
+            "Only you have access initially (server administrators retain their normal access). "
+            "Use `/room user add` to let people join, or "
+            "`/room opener add` to let them reopen it without management. Use `/room manager add` for full room management. Choose your room in the channel picker and mention members or existing roles. "
+            "No server roles are created."
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Need a hand?",
+        value=(
+            "Use **Setup help** below for a quick guide. If you accidentally remove your own "
+            "Manage Channel permission, use **`/room fix`** in any server text channel."
+        ),
+        inline=False,
+    )
     return embed
 
 
@@ -32,8 +41,9 @@ class RoomHelpView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Setup help", style=discord.ButtonStyle.secondary,
-                       custom_id="room:setup-help:v1")
+    @discord.ui.button(
+        label="Setup help", style=discord.ButtonStyle.secondary, custom_id="room:setup-help:v1"
+    )
     async def help(self, interaction, button):
         await interaction.response.send_message(
             "**Make this room your own**\n\n"
@@ -54,5 +64,6 @@ class RoomHelpView(discord.ui.View):
             "After **5 minutes empty**, the room hides. Owners, openers and managers can reopen it; "
             "guests wait until it is visible. Your settings stay in place. "
             "No server roles are created, and server administrators retain their normal access.",
-            ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
