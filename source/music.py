@@ -330,10 +330,22 @@ async def next_track(session):
         await asyncio.to_thread(track.close)
 
 
+def missing_playback_tools():
+    return [tool for tool in ("ffmpeg", "yt-dlp") if shutil.which(tool) is None]
+
+
 class Music(commands.Cog):
     def __init__(self):
         self.sessions = {}
         self.locks = WeakValueDictionary()
+
+    async def cog_load(self):
+        log = logging.getLogger(__name__)
+        missing = missing_playback_tools()
+        if missing:
+            log.warning("Music playback unavailable. Missing from PATH: %s", ", ".join(missing))
+        elif shutil.which("deno") is None:
+            log.warning("Deno missing from PATH. Some YouTube tracks may fail to load.")
 
     async def allowed(self, ctx):
         if ctx.author.guild_permissions.administrator:
@@ -380,9 +392,12 @@ class Music(commands.Cog):
                 if not (perms.connect and perms.speak):
                     await ctx.reply("I need Connect and Speak in your voice channel.")
                     return
-                if any(shutil.which(tool) is None for tool in ("ffmpeg", "yt-dlp")):
-                    await ctx.reply("The server needs FFmpeg and yt-dlp installed for music playback.")
-                    return
+            missing = missing_playback_tools()
+            if missing:
+                await ctx.reply(f"Music playback is unavailable. The bot can't find "
+                                f"{', '.join(missing)} on its PATH. Please tell the bot owner.")
+                return
+            if session is None:
                 ctx.bot.voice_activity[guild_id] = "music"
                 try:
                     voice = await channel.connect(self_deaf=True, reconnect=False)

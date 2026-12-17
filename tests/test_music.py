@@ -115,6 +115,43 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(settings["custom"])
             self.assertIsNone(settings["PlayRoleID"])
 
+    async def test_missing_tools_do_not_block_startup_or_start_voice(self):
+        for missing in (("ffmpeg",), ("yt-dlp",), ("ffmpeg", "yt-dlp")):
+            with self.subTest(missing=missing), patch(
+                "music.shutil.which", side_effect=lambda tool: None if tool in missing else tool
+            ):
+                cog = Music()
+                with self.assertLogs("music", level="WARNING") as logs:
+                    await cog.cog_load()
+                self.assertIn(", ".join(missing), logs.output[0])
+                ctx = Mock(reply=AsyncMock())
+                ctx.author.guild_permissions.administrator = True
+                ctx.author.voice.channel = Mock(spec=discord.VoiceChannel)
+                ctx.guild.voice_client = None
+                ctx.bot.voice_activity = {}
+                await cog.play.callback(cog, ctx, query="song")
+                self.assertIn(", ".join(missing), ctx.reply.await_args.args[0])
+                ctx.author.voice.channel.connect.assert_not_called()
+                self.assertFalse(ctx.bot.voice_activity)
+                self.assertFalse(cog.sessions)
+
+    async def test_existing_session_rechecks_tools_and_recovers_without_restart(self):
+        cog = Music()
+        ctx = Mock(reply=AsyncMock())
+        ctx.author.guild_permissions.administrator = True
+        ctx.author.voice.channel = Mock(spec=discord.VoiceChannel)
+        voice = Mock(channel=ctx.author.voice.channel)
+        session = cog.sessions[ctx.guild.id] = Session(voice)
+        with patch("music.shutil.which", return_value=None):
+            await cog.play.callback(cog, ctx, query="song")
+        self.assertFalse(session.pending)
+        with patch("music.shutil.which", side_effect=lambda tool: None if tool == "deno" else tool):
+            with self.assertLogs("music", level="WARNING") as logs:
+                await cog.cog_load()
+            self.assertIn("Deno", logs.output[0])
+            await cog.play.callback(cog, ctx, query="song")
+        self.assertEqual(len(session.pending), 1)
+
     async def test_play_role_and_busy_voice_session(self):
         channel = Mock(spec=discord.VoiceChannel)
         ctx = Mock(reply=AsyncMock())
